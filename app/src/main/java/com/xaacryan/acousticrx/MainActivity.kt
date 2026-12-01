@@ -278,7 +278,8 @@ class MainActivity : Activity() {
     }
 
     private fun timelineSnapshot(): String {
-        return synchronized(timelineLock) {
+        val diagnostic = diagnosticsText.text.toString()
+        val timeline = synchronized(timelineLock) {
             if (toneTimeline.isEmpty()) {
                 "No tone timeline captured yet."
             } else {
@@ -286,6 +287,7 @@ class MainActivity : Activity() {
                     toneTimeline.joinToString("\n")
             }
         }
+        return "LIVE DECODER SNAPSHOT\n$diagnostic\n\n$timeline"
     }
 
     private fun refreshTimelineView() {
@@ -460,7 +462,7 @@ class MainActivity : Activity() {
                         }
 
                         val markerTime = timelineStartMs
-                        if (markerTime != null) {
+                        if (markerTime != null && centerMs > markerTime) {
                             val relativeMs = centerMs - markerTime
                             addToneTimelineLine(String.format(
                                 Locale.US, "+%8.1f ms | %-20s | RMS %d",
