@@ -1,10 +1,47 @@
-# AcousticRX
+# AcousticRX 0.6.0
 
-Native offline Android receiver for Arduino Uno R3 + DHT22 acoustic telemetry. The three-dot menu provides two independent receiver/transmitter modes.
+Native offline Android receiver for Arduino Uno R3 + DHT22 acoustic telemetry.
 
-## Mode 1: Passive frequency-tone FSK
+## App navigation
 
-This is the original mode already tested with the project buzzer using Arduino `tone()`.
+The home screen is intentionally minimal: **Listen** and **Stop Listening**. The three-dot menu opens separate pages:
+
+- **Live Feed** — current signal, latest decoded temperature/humidity and packet.
+- **Logs** — locally stored receiver history, with a clear action.
+- **Settings** — receiver audio configuration and a link to Calibration.
+- **Calibration** — its own page. Start microphone capture in the app, then press the physical CALIBRATE button on the Arduino. The app measures and stores the 2 kHz reference level.
+- **Arduino Sketches** — the complete Arduino sketch is bundled in the APK and can be copied to the clipboard for Arduino IDE.
+- **Wiring Diagram & Instructions** — dedicated wiring page with pin map and hardware notes.
+- **Diagnostics** — live decoder/signal diagnostics.
+- **Continuous Reading** — placeholder only; deliberately not implemented yet.
+
+The Android app does not have CALIBRATE or READ ONCE buttons on the home screen. Both are physical breadboard buttons.
+
+## Arduino controls and pins
+
+| Function | Arduino Uno pin | Button wiring |
+|---|---:|---|
+| Physical CALIBRATE | D4 | Button between D4 and GND |
+| Physical READ ONCE | D5 | Button between D5 and GND |
+| DHT22 DATA | D2 | Sensor data |
+| Acoustic output | D9 | Existing buzzer/driver input |
+
+D4 and D5 use INPUT_PULLUP, so no external pull-up resistors are needed. A button press reads LOW. Put a four-leg tactile switch across the breadboard centre gap and use one leg from each internally connected side.
+
+### DHT22
+
+- VCC → 5V
+- GND → GND
+- DATA → D2
+- A bare 4-pin DHT22 needs a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Most 3-pin modules already include one.
+
+### Speaker safety
+
+Do **not** connect an 8 Ω, 0.25 W loudspeaker directly between Arduino D9 and GND. D9 is a logic-level tone output and is intended to drive a suitable buzzer or amplifier/driver input. Use a proper speaker driver/amplifier stage for the 8 Ω speaker, with a shared ground. The electret microphone is not part of this app's receive path: AcousticRX uses the Android phone's microphone.
+
+## Acoustic protocol
+
+The bundled sketch uses passive frequency-shift keying (FSK):
 
 | Signal | Duration | Meaning |
 |---|---:|---|
@@ -14,60 +51,72 @@ This is the original mode already tested with the project buzzer using Arduino `
 | 2000 Hz | 50 ms | Bit 1 |
 | Silence | 5 ms | Between bits |
 
-ASCII payload, most-significant bit first. Example: `T:25.0,H:74.6`.
+Payload is ASCII, most-significant bit first, formatted as T:25.0,H:74.6.
 
-## Mode 2: Active Morse-style pulse-width OOK
+- Pressing physical **CALIBRATE** emits a 2 kHz reference tone for 700 ms.
+- Pressing physical **READ ONCE** reads the DHT22 and sends one packet.
+- The Arduino does not transmit automatically at startup or continuously.
+- The Android receiver listens continuously until **Stop Listening** is pressed.
+- Continuous Arduino reading/transmission is not implemented.
 
-This is a separate alternative mode. It uses the same buzzer and same direct Arduino output/GND wiring that was tested with `tone()`; it does not assume a particular buzzer model and does not add a BC547 or external supply.
+## Build in Termux
 
-| Signal | Duration | Meaning |
-|---|---:|---|
-| 2000 Hz | 800 ms | Start marker |
-| Silence | 400 ms | Separator |
-| 2000 Hz ON | 50 ms in a 200 ms slot | Bit 0 |
-| 2000 Hz ON | 150 ms in a 200 ms slot | Bit 1 |
+The project uses Android Gradle Plugin 8.7.3, which requires Gradle 8.9 and JDK 17.
 
-The active frame is one length byte, the ASCII payload, then CRC-8 (polynomial 0x07, initial value 0). Bits are MSB-first. The receiver makes an adaptive RMS ON/OFF decision and samples each bit at the 100 ms point in its slot.
+Install the build tools:
 
-## Wiring
+~~~sh
+pkg update
+pkg install git wget unzip openjdk-17
+~~~
 
-- Buzzer: retain the same direct Arduino output pin and GND connection already tested. Both sketches use D9.
-- DHT22: VCC → Arduino 5V; GND → Arduino GND; DATA → D2.
-- A bare 4-pin DHT22 needs a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include it.
+Install Gradle 8.9:
 
-Do not add a transistor, external supply, or diode based only on the old mistaken buzzer identification. The current sketches use the existing direct `tone()` connection.
+~~~sh
+cd $HOME
+wget https://services.gradle.org/distributions/gradle-8.9-bin.zip
+unzip -q gradle-8.9-bin.zip
+~~~
 
-## App use
+Set up the SDK path. This assumes the Android SDK is already at $HOME/android-sdk:
 
-1. Open AcousticRX and grant microphone permission.
-2. Select **Passive FSK** or **Active OOK** from the three-dot menu.
-3. Tap **Calibrate buzzer**, then reset the Arduino. The updated sketch plays a 2 kHz reference tone for 700 ms during startup. AcousticRX measures and saves its RMS level and normalized 2 kHz strength.
-4. Keep the phone in the same position for calibration and reception. Calibration provides a reference level for rejecting weak/background audio; it is not a guarantee against every narrow-band machine noise.
-5. Tap **Receive once**. AcousticRX listens until it decodes one valid packet, then stops microphone capture automatically. The existing Arduino sketch continues its 5-second transmit cycle, so the app waits for the next complete packet if the first one was sent during calibration.
-6. Use the three-dot menu for receiver mode, setup/code, diagnostics, tone timeline, logs, and the advanced continuous-listening option.
+~~~sh
+export JAVA_HOME=$PREFIX/lib/jvm/java-17-openjdk
+export ANDROID_HOME=$HOME/android-sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+export PATH=$PATH:$HOME/gradle-8.9/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
+sdkmanager --licenses
+sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+~~~
 
-The calibration tone is played by the Arduino itself; the phone cannot command the Arduino to sound because there is no return channel in this direct acoustic setup. The app's calibration button opens the microphone and waits for the reference tone, so reset the Arduino after tapping it.
+Clone this implementation branch and build:
 
-Passive mode displays Goertzel strengths, detected tones, bits, ASCII, timing and tone timeline. Active mode displays RMS, calibrated/adaptive threshold, ON/OFF decisions, sampled bits, frame progress and CRC-validated packet status.
+~~~sh
+cd $HOME
+git clone -b rebuild-clean-navigation https://github.com/xaacryan/AcousticRX.git
+cd AcousticRX
+gradle --no-daemon assembleDebug
+~~~
+
+APK output: app/build/outputs/apk/debug/app-debug.apk
+
+Open the APK with Android's package installer:
+
+~~~sh
+termux-open app/build/outputs/apk/debug/app-debug.apk
+~~~
+
+The debug application ID is com.xaacryan.acousticrx.debug, so it installs alongside a non-debug release build.
+
 ## Receiver implementation
 
 - Mono 48 kHz, 16-bit PCM capture.
-- 960-sample (20 ms) analysis window: exactly 20, 40 and 60 cycles at 1, 2 and 3 kHz.
-- 240-sample (5 ms) hop.
-- Goertzel detection at 1, 2 and 3 kHz for FSK mode.
-- Available Android AGC, noise suppression and echo cancellation are disabled where possible.
-- Active mode uses adaptive RMS thresholding and pulse-width sampling.
-
-## Build
-
-GitHub Actions builds the debug APK on pushes to `main`. Download the `AcousticRX-debug` artifact from the successful workflow run.
+- 960-sample (20 ms) analysis window and 240-sample (5 ms) hop.
+- Goertzel detection at 1, 2 and 3 kHz.
+- Available Android AGC, noise suppression and echo cancellation are disabled where supported.
+- Calibration data and up to 500 log entries are stored locally.
 
 ## Limitations
 
-- Passive FSK currently has no length field or checksum.
-- Active OOK includes length and CRC-8, but depends on microphone level and ambient-noise separation.
-- Actual acoustic range and reliability depend on phone microphone response, buzzer loudness, distance and room noise.
-
-## Version
-
-0.4.0 — restores the requested three-dot mode menu and keeps both independent receiver modes.
+- Passive FSK currently has no packet length field or checksum.
+- Acoustic range and reliability depend on microphone response, speaker/driver output, distance and room noise.
