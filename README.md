@@ -101,4 +101,4 @@ Both sketches use the DHT library. Install **DHT sensor library by Adafruit** fr
 
 ## Version
 
-0.1.0 — initial receiver implementation.
+0.2.0 — adds passive FSK and active OOK receiver modes.
