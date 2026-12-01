@@ -18,35 +18,45 @@ The receiver uses Android `AudioRecord` at 48 kHz and a Goertzel detector. It ne
 
 ## Build in Termux
 
-Building Android apps on-device requires a Termux-compatible Android SDK, Gradle, JDK, and native ARM64 AAPT2. A normal desktop Android SDK installation is not sufficient on every Termux setup because Google's bundled build tools may be x86_64 binaries.
+Android builds on Termux need a JDK, Gradle, Android SDK platform/build-tools, and a Termux-native ARM64 AAPT2. Google's SDK downloads can contain x86_64 tools that do not execute directly on Android ARM64.
 
-A current setup guide tested on Samsung Android devices is:
+A setup project currently documented as tested on Samsung Android devices is:
 https://github.com/abhishek-raj/termux-android-dev
 
-Review that project's installer before running it. Its setup installs/configures the JDK, Gradle, Android SDK platform/build-tools, and Termux-native build utilities.
+Review its installer before executing it. In Termux:
 
-After the Android build environment is installed and configured:
+    pkg update
+    pkg install -y git
+    mkdir -p ~/p
+    git clone https://github.com/abhishek-raj/termux-android-dev.git ~/p/termux-android-dev
+    cd ~/p/termux-android-dev
+    sed -n '1,260p' install.sh
+    bash install.sh
+    source ~/.bashrc
 
-    pkg install git
+This setup is expected to install/configure OpenJDK, Gradle, Android SDK platform/build-tools, and ARM64 build utilities. It needs several gigabytes of free storage.
+
+Clone AcousticRX:
+
+    cd ~
     git clone https://github.com/xaacryan/AcousticRX.git
     cd AcousticRX
-
-If your SDK is at `$HOME/android-sdk`, create the local SDK path file:
-
     printf 'sdk.dir=%s/android-sdk\n' "$HOME" > local.properties
 
-Then build:
+Use Gradle 8.10.2 with Android Gradle Plugin 8.7.3. If your Termux Gradle package is a different major version, download the compatible Gradle distribution:
 
-    gradle --version
-    gradle --no-daemon assembleDebug
+    pkg install -y curl unzip
+    curl -L https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o "$TMPDIR/gradle-8.10.2-bin.zip"
+    unzip -q "$TMPDIR/gradle-8.10.2-bin.zip" -d "$HOME"
+    "$HOME/gradle-8.10.2/bin/gradle" --no-daemon assembleDebug
 
 The APK should be created at:
 
     app/build/outputs/apk/debug/app-debug.apk
 
-Install it by opening the APK in Android's file manager. Android may ask you to allow installs from the app used to open the file.
+Open that APK from your file manager to install it. Android may ask you to allow installs from the app used to open the file.
 
-If Gradle reports that its version is too old, use Gradle 8.9 or newer compatible with Android Gradle Plugin 8.7.3. Use JDK 17 or 21. If the build fails at AAPT2 with an executable-format or linker error, configure Gradle's `android.aapt2FromMavenOverride` to the ARM64 AAPT2 binary supplied by your Termux environment.
+If Gradle reports that no Android SDK is configured, check that `local.properties` points to the actual SDK directory. If AAPT2 fails with an executable-format or linker error, the Termux SDK setup has not configured the native ARM64 AAPT2 override correctly.
 
 ## First test
 
