@@ -933,7 +933,8 @@ class MainActivity : Activity() {
             squareSum += centered * centered
         }
         val rms = sqrt(squareSum / samples.size)
-        if (rms < 35.0) return ToneResult(Tone.NONE, rms.toInt(), 0.0, 0.0, 0.0)
+        val minimumRms = max(35.0, calibratedRms * 0.15)
+        if (rms < minimumRms) return ToneResult(Tone.NONE, rms.toInt(), 0.0, 0.0, 0.0)
 
         val m1000 = goertzelMagnitude(samples, 1000.0, mean)
         val m2000 = goertzelMagnitude(samples, 2000.0, mean)
