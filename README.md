@@ -69,6 +69,29 @@ If Gradle reports that no Android SDK is configured, check that `local.propertie
 
 Keep the app in the foreground during reception.
 
+## Receiver modes
+
+Use the three-dot menu in the app to switch between:
+
+- **Passive** — the original 3 kHz start marker and 1/2 kHz FSK receiver. Requires a passive piezo buzzer/transducer. The existing tone diagnostics, bit/ASCII view, timeline and packet display remain available.
+- **Active** — on/off pulse-width receiver for the TMB12A12 active buzzer. The app detects a long start beep, samples short/long pulses, reads a length-prefixed ASCII frame and validates its CRC-8. The mode screen includes wiring instructions and a copyable Arduino sketch.
+
+### Active-mode protocol
+
+- Start marker: buzzer ON for 800 ms, then 400 ms silence.
+- Each bit occupies 200 ms.
+- Bit 0: 50 ms ON, then 150 ms OFF.
+- Bit 1: 150 ms ON, then 50 ms OFF.
+- Bytes are sent MSB-first.
+- Frame: one-byte payload length, payload bytes, then CRC-8 (polynomial 0x07, initial value 0).
+- The app samples the middle of each bit slot and checks the CRC before accepting the T/H reading.
+
+### TMB12A12 power wiring
+
+The TMB12A12 is a 12 V part, specified for 8–15 V operation and up to 30 mA. Do not connect it directly to Arduino 5 V or a GPIO. Use a BC547 low-side switch, a 1 kΩ base resistor, a 12 V supply and a 1N4007 flyback diode. Join the 12 V supply negative to Arduino GND; never connect the 12 V rail to Arduino 5 V. The app displays the full wiring and transistor pinout caution in Active mode. See the [TMB12A12 datasheet](https://forum.arduino.ir/attachments/4332d1573216692-zng-akhbar-bazr-aktyo-tmb12a12-tmb12a12.pdf#page=2).
+
+Both sketches use the DHT library. Install **DHT sensor library by Adafruit** from Arduino Library Manager.
+
 ## Current limitations
 
 - This first version decodes the existing unframed ASCII payload and detects packet end from the silence after the final bit.
