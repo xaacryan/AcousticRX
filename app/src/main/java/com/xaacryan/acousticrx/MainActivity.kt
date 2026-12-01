@@ -120,7 +120,7 @@ class MainActivity : Activity() {
     txt("TEXT WIRING MAP",16f,Color.WHITE,true,0,10)
     mono("       ARDUINO UNO R3\\n  ┌────────────────────────┐\\n  │ 5V  ───── DHT22 VCC   │\\n  │ GND ───── DHT22 GND   │\\n  │ D2  ───── DHT22 DATA  │\\n  │ D4  ── CAL button ─ GND│\\n  │ D5  ── READ button ─ GND│\\n  │ D9  ── buzzer/driver IN│\\n  │ GND ── driver GND     │\\n  └────────────────────────┘\\n\\nPhone microphone ))) receives signal.")
     txt("TACTILE SWITCH",16f,Color.WHITE,true,0,10);txt("A typical 4-leg tactile switch has two internally connected legs on each side. Place it across the breadboard centre gap and use one leg from each side. Verify with continuity mode if unsure.",13f,muted)}
-   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);card(status,14f,green);val d=card(diagnostics,12f,Color.rgb(218,226,238));d.typeface=Typeface.MONOSPACE}
+   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);card(status,14f,green);diagnosticsText=card(diagnostics,12f,Color.rgb(218,226,238));diagnosticsText.typeface=Typeface.MONOSPACE}
    Page.CONTINUOUS->{txt("CONTINUOUS READING",12f,accent,true);txt("Not implemented yet",24f,Color.WHITE,true)
     txt("Intentionally a placeholder. No automatic polling or continuous Arduino transmission exists yet. The physical READ ONCE button is the only data-transmission trigger.",14f,muted)}
   }
