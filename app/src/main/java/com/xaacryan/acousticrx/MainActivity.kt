@@ -748,7 +748,12 @@ class MainActivity : Activity() {
                             }
                             mainHandler.post {
                                 if (listening) {
-                                    signalText.text = if (activeMode) {\n                                        "Signal\nInput level " + result.level + " · " + if (result.level >= 300) "BUZZER ON" else "silence / low level"\n                                    } else {\n                                        "Signal\nInput level " + result.level + " · " + result.tone.label\n                                    }
+                                    signalText.text = if (activeMode) {
+                                        "Signal\nInput level " + result.level + " · " +
+                                            if (result.level >= 300) "BUZZER ON" else "silence / low level"
+                                    } else {
+                                        "Signal\nInput level " + result.level + " · " + result.tone.label
+                                    }
                                     diagnosticsText.text = "Live diagnostics\n" + diagnostic
                                     refreshTimelineView()
                                 }
