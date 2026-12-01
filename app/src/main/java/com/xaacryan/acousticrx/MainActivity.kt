@@ -42,7 +42,7 @@ class MainActivity : Activity() {
  @Volatile private var calibratedRms=0
  @Volatile private var calibratedStrength=0.0
  @Volatile private var recorder:AudioRecord?=null
- private lateinit var root:LinearLayout; private lateinit var content:LinearLayout
+ private lateinit var root:LinearLayout; private lateinit var content:LinearLayout; private lateinit var backButton:Button
  private lateinit var statusText:TextView; private lateinit var listenButton:Button; private lateinit var stopButton:Button
  private lateinit var calibrationText:TextView; private lateinit var logText:TextView
  private lateinit var signalText:TextView; private lateinit var diagnosticsText:TextView
@@ -63,6 +63,8 @@ class MainActivity : Activity() {
   root=LinearLayout(this).apply{orientation=1;setBackgroundColor(bg)}
   root.addView(View(this).apply{setBackgroundColor(accent)},LinearLayout.LayoutParams(-1,dp(4)))
   val bar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(18),dp(8),dp(12),dp(8))}
+  backButton=Button(this).apply{text="‹";textSize=28f;setTextColor(Color.WHITE);background=round(bg);visibility=View.GONE;setOnClickListener{showPage(Page.HOME)}}
+  bar.addView(backButton,LinearLayout.LayoutParams(dp(40),dp(46)))
   bar.addView(TextView(this).apply{text="AcousticRX";textSize=22f;setTextColor(Color.WHITE);typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(52),1f))
   bar.addView(Button(this).apply{text="⋮";textSize=24f;setTextColor(Color.WHITE);background=round(panel);setOnClickListener{showMenu(this)}},LinearLayout.LayoutParams(dp(48),dp(46)))
   root.addView(bar)
@@ -82,7 +84,7 @@ class MainActivity : Activity() {
    "Diagnostics"->showPage(Page.DIAGNOSTICS);else->showPage(Page.CONTINUOUS)};true};m.show()
  }
  private fun showPage(p:Page){
-  page=p;content.removeAllViews()
+  page=p;content.removeAllViews();if(::backButton.isInitialized)backButton.visibility=if(p==Page.HOME)View.GONE else View.VISIBLE
   when(p){
    Page.HOME->{txt("ACOUSTIC RECEIVER",12f,accent,true);txt("Ready to listen",27f,Color.WHITE,true)
     statusText=card(status,15f,green)
@@ -187,7 +189,7 @@ class MainActivity : Activity() {
    handler.post{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(!status.startsWith("Calibration saved"))setStatus(if(calibrating)"Calibration capture stopped."else"Microphone stopped.");if(page==Page.HOME){if(::listenButton.isInitialized)listenButton.isEnabled=true;if(::stopButton.isInitialized)stopButton.isEnabled=false}}}
  }
  private fun stopListening(){calibrating=false;if(!listening){setStatus("Microphone is stopped.");return};listening=false;setStatus("Stopping microphone…");try{recorder?.stop()}catch(_:Exception){};window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);appendLog("Microphone listening stopped.")}
- override fun onDestroy(){stopListening();super.onDestroy()}
+ override fun onBackPressed(){if(page!=Page.HOME)showPage(Page.HOME)else super.onBackPressed()}\n override fun onDestroy(){stopListening();super.onDestroy()}
 
     private enum class Tone(val label: String) {
         ZERO("1 kHz / bit 0"),
