@@ -45,7 +45,7 @@ class MainActivity : Activity() {
  private lateinit var root:LinearLayout; private lateinit var content:LinearLayout; private lateinit var backButton:Button
  private lateinit var statusText:TextView; private lateinit var listenButton:Button; private lateinit var stopButton:Button
  private lateinit var calibrationText:TextView; private lateinit var logText:TextView
- private lateinit var signalText:TextView; private lateinit var diagnosticsText:TextView
+ private lateinit var signalText:TextView; private lateinit var packetText:TextView; private lateinit var diagnosticsText:TextView
  private var status="Receiver is idle."; private var temperature="--.-"; private var humidity="--.-"
  private var packet="No packet received yet."; private var signal="Waiting for audio."; private var diagnostics="No diagnostics yet."
  private val decoder=AcousticDecoder()
@@ -189,7 +189,8 @@ class MainActivity : Activity() {
    handler.post{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(!status.startsWith("Calibration saved"))setStatus(if(calibrating)"Calibration capture stopped."else"Microphone stopped.");if(page==Page.HOME){if(::listenButton.isInitialized)listenButton.isEnabled=true;if(::stopButton.isInitialized)stopButton.isEnabled=false}}}
  }
  private fun stopListening(){calibrating=false;if(!listening){setStatus("Microphone is stopped.");return};listening=false;setStatus("Stopping microphone…");try{recorder?.stop()}catch(_:Exception){};window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);appendLog("Microphone listening stopped.")}
- override fun onBackPressed(){if(page!=Page.HOME)showPage(Page.HOME)else super.onBackPressed()}\n override fun onDestroy(){stopListening();super.onDestroy()}
+ override fun onBackPressed(){if(page!=Page.HOME)showPage(Page.HOME)else super.onBackPressed()}
+ override fun onDestroy(){stopListening();super.onDestroy()}
 
     private enum class Tone(val label: String) {
         ZERO("1 kHz / bit 0"),
