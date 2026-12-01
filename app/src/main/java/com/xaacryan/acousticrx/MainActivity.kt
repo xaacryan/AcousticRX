@@ -1,5 +1,4 @@
 package com.xaacryan.acousticrx
-
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
@@ -19,10 +18,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.widget.PopupMenu
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
@@ -32,886 +33,161 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 class MainActivity : Activity() {
-    private val sampleRate = 48000
-    // 960 samples = exactly 20 cycles at 1 kHz, 40 at 2 kHz, and 60 at 3 kHz.
-    // A 240-sample hop gives 5 ms timing resolution for the 50 ms tone / 5 ms gap protocol.
-    private val windowSize = 960
-    private val hopSize = 240
-    private val mainHandler = Handler(Looper.getMainLooper())
+ private val sampleRate=48000; private val windowSize=960; private val hopSize=240
+ private val handler=Handler(Looper.getMainLooper())
+ private enum class Page { HOME,LIVE,LOGS,SETTINGS,CALIBRATION,SKETCHES,WIRING,DIAGNOSTICS,CONTINUOUS }
+ private var page=Page.HOME
+ @Volatile private var listening=false
+ @Volatile private var calibrating=false
+ @Volatile private var calibratedRms=0
+ @Volatile private var calibratedStrength=0.0
+ @Volatile private var recorder:AudioRecord?=null
+ private lateinit var root:LinearLayout; private lateinit var content:LinearLayout
+ private lateinit var statusText:TextView; private lateinit var listenButton:Button; private lateinit var stopButton:Button
+ private lateinit var calibrationText:TextView; private lateinit var logText:TextView
+ private lateinit var signalText:TextView; private lateinit var diagnosticsText:TextView
+ private var status="Receiver is idle."; private var temperature="--.-"; private var humidity="--.-"
+ private var packet="No packet received yet."; private var signal="Waiting for audio."; private var diagnostics="No diagnostics yet."
+ private val decoder=AcousticDecoder()
+ private val bg=Color.rgb(12,17,28); private val panel=Color.rgb(27,36,52)
+ private val accent=Color.rgb(64,190,255); private val green=Color.rgb(74,222,128); private val muted=Color.rgb(158,170,188)
+ private val sketch by lazy { assets.open("AcousticRX_Uno_DHT22.ino").bufferedReader().use { it.readText() } }
 
-    private lateinit var statusText: TextView
-    private lateinit var temperatureText: TextView
-    private lateinit var humidityText: TextView
-    private lateinit var signalText: TextView
-    private lateinit var diagnosticsText: TextView
-    private lateinit var timelineText: TextView
-    private lateinit var copyTimelineButton: Button
-    private lateinit var packetText: TextView
-    private lateinit var logText: TextView
-    private lateinit var startButton: Button
-    private lateinit var stopButton: Button
-    private lateinit var modeInfoText: TextView
-    private lateinit var copyCodeButton: Button
-    private lateinit var modeMenuButton: Button
-    private lateinit var calibrateButton: Button
-    private lateinit var logTitle: TextView
-    @Volatile private var singleShot = false
-    @Volatile private var calibrating = false
-    @Volatile private var calibratedRms = 0
-    private enum class Mode { PASSIVE, ACTIVE }
-    @Volatile private var selectedMode = Mode.PASSIVE
-
-
-    private val passiveArduinoCode = """
-        #include <DHT.h>
-        #define DHTPIN 2
-        #define DHTTYPE DHT22
-        #define BUZZER 9
-
-        DHT dht(DHTPIN, DHTTYPE);
-
-        #define FREQ_0 1000
-        #define FREQ_1 2000
-        #define FREQ_START 3000
-        #define BIT_DURATION 50
-        #define BIT_GAP 5
-
-        void sendBit(bool bit) {
-          tone(BUZZER, bit ? FREQ_1 : FREQ_0);
-          delay(BIT_DURATION);
-          noTone(BUZZER);
-          delay(BIT_GAP);
-        }
-
-        void sendByte(byte data) {
-          for (int i = 7; i >= 0; i--) {
-            sendBit((data >> i) & 1);
-          }
-        }
-
-        void sendText(const String &message) {
-          tone(BUZZER, FREQ_START);
-          delay(200);
-          noTone(BUZZER);
-          delay(100);
-
-          for (unsigned int i = 0; i < message.length(); i++) {
-            sendByte((byte)message[i]);
-          }
-          noTone(BUZZER);
-        }
-
-        void setup() {
-          Serial.begin(9600);
-          pinMode(BUZZER, OUTPUT);
-          dht.begin();
-          // AcousticRX reference tone: tap Calibrate in the app, then reset the Arduino.
-          tone(BUZZER, 2000);
-          delay(700);
-          noTone(BUZZER);
-          delay(300);
-        }
-
-        void loop() {
-          float humidity = dht.readHumidity();
-          float temperature = dht.readTemperature();
-
-          if (isnan(humidity) || isnan(temperature)) {
-            delay(2000);
-            return;
-          }
-
-          String message = "T:" + String(temperature, 1) +
-                           ",H:" + String(humidity, 1);
-          Serial.println(message);
-          sendText(message);
-          delay(5000);
-        }
-    """.trimIndent()
-
-    private val activeArduinoCode = """
-        #include <DHT.h>
-        #define DHTPIN 2
-        #define DHTTYPE DHT22
-        #define BUZZER 9
-        #define CARRIER_HZ 2000
-        #define SLOT_MS 200
-
-        DHT dht(DHTPIN, DHTTYPE);
-
-        byte crc8(const byte *data, byte length) {
-          byte crc = 0;
-          for (byte i = 0; i < length; i++) {
-            crc ^= data[i];
-            for (byte b = 0; b < 8; b++)
-              crc = (crc & 0x80) ? (byte)((crc << 1) ^ 0x07) : (byte)(crc << 1);
-          }
-          return crc;
-        }
-
-        void sendBit(bool bit) {
-          unsigned int pulse = bit ? 150 : 50;
-          tone(BUZZER, CARRIER_HZ);
-          delay(pulse);
-          noTone(BUZZER);
-          delay(SLOT_MS - pulse);
-        }
-
-        void sendByte(byte value) {
-          for (int bit = 7; bit >= 0; bit--) sendBit((value >> bit) & 1);
-        }
-
-        void sendPacket(const String &message) {
-          byte length = (byte)message.length();
-          byte frame[64];
-          frame[0] = length;
-          for (byte i = 0; i < length; i++) frame[i + 1] = (byte)message[i];
-          frame[length + 1] = crc8(frame, length + 1);
-
-          tone(BUZZER, CARRIER_HZ);
-          delay(800);
-          noTone(BUZZER);
-          delay(400);
-          for (byte i = 0; i < length + 2; i++) sendByte(frame[i]);
-        }
-
-        void setup() {
-          Serial.begin(9600);
-          pinMode(BUZZER, OUTPUT);
-          dht.begin();
-          // AcousticRX reference tone: tap Calibrate in the app, then reset the Arduino.
-          tone(BUZZER, 2000);
-          delay(700);
-          noTone(BUZZER);
-          delay(300);
-        }
-
-        void loop() {
-          float humidity = dht.readHumidity();
-          float temperature = dht.readTemperature();
-          if (isnan(humidity) || isnan(temperature)) { delay(2000); return; }
-          String message = "T:" + String(temperature, 1) + ",H:" + String(humidity, 1);
-          Serial.println(message);
-          sendPacket(message);
-          delay(5000);
-        }
-    """.trimIndent()
-
-    @Volatile private var listening = false
-    @Volatile private var recorder: AudioRecord? = null
-    private var audioThread: Thread? = null
-    private val decoder = AcousticDecoder()
-    private val activeDecoder = ActiveDecoder()
-    private val timelineLock = Any()
-    private val toneTimeline = ArrayList<String>()
-    @Volatile private var timelineStartMs: Double? = null
-
-    private val green = Color.rgb(74, 222, 128)
-    private val muted = Color.rgb(156, 163, 175)
-    private val panel = Color.rgb(31, 41, 55)
-    private val backgroundColor = Color.rgb(17, 24, 39)
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.statusBarColor = backgroundColor
-        window.navigationBarColor = backgroundColor
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        calibratedRms = getSharedPreferences("acousticrx", MODE_PRIVATE)
-            .getInt("calibrated_buzzer_rms", 0)
-        activeDecoder.setCalibration(calibratedRms, getSharedPreferences("acousticrx", MODE_PRIVATE)
-            .getFloat("calibrated_strength_2k", 0f).toDouble())
-        buildUi()
-        setStatus(if (calibratedRms > 0) "Buzzer calibrated. Ready to receive." else "Ready. Calibrate the Arduino buzzer first.")
+ override fun onCreate(savedInstanceState:Bundle?){
+  super.onCreate(savedInstanceState); window.statusBarColor=bg; window.navigationBarColor=bg
+  val p=getSharedPreferences("acousticrx",MODE_PRIVATE)
+  calibratedRms=p.getInt("calibrated_buzzer_rms",0); calibratedStrength=p.getFloat("calibrated_strength_2k",0f).toDouble()
+  buildShell(); showPage(Page.HOME); setStatus(if(calibratedRms>0)"Ready. Calibration saved." else "Ready. Calibration not completed.")
+ }
+ private fun buildShell(){
+  root=LinearLayout(this).apply{orientation=1;setBackgroundColor(bg)}
+  root.addView(View(this).apply{setBackgroundColor(accent)},LinearLayout.LayoutParams(-1,dp(4)))
+  val bar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(18),dp(8),dp(12),dp(8))}
+  bar.addView(TextView(this).apply{text="AcousticRX";textSize=22f;setTextColor(Color.WHITE);typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(52),1f))
+  bar.addView(Button(this).apply{text="⋮";textSize=24f;setTextColor(Color.WHITE);background=round(panel);setOnClickListener{showMenu(this)}},LinearLayout.LayoutParams(dp(48),dp(46)))
+  root.addView(bar)
+  val scroll=ScrollView(this);content=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(24))}
+  scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+  root.setOnApplyWindowInsetsListener{v,i->val t=if(Build.VERSION.SDK_INT>=30)i.getInsets(WindowInsets.Type.statusBars()).top else i.systemWindowInsetTop
+   val b=if(Build.VERSION.SDK_INT>=30)i.getInsets(WindowInsets.Type.navigationBars()).bottom else i.systemWindowInsetBottom
+   v.setPadding(0,t,0,b);i}
+  setContentView(root);root.requestApplyInsets()
+ }
+ private fun showMenu(anchor:View){
+  val m=PopupMenu(this,anchor)
+  listOf("Live Feed","Logs","Settings","Arduino Sketches","Wiring Diagram & Instructions","Diagnostics","Continuous Reading (coming later)").forEach{m.menu.add(it)}
+  m.setOnMenuItemClickListener{when(it.title.toString()){
+   "Live Feed"->showPage(Page.LIVE);"Logs"->showPage(Page.LOGS);"Settings"->showPage(Page.SETTINGS)
+   "Arduino Sketches"->showPage(Page.SKETCHES);"Wiring Diagram & Instructions"->showPage(Page.WIRING)
+   "Diagnostics"->showPage(Page.DIAGNOSTICS);else->showPage(Page.CONTINUOUS)};true};m.show()
+ }
+ private fun showPage(p:Page){
+  page=p;content.removeAllViews()
+  when(p){
+   Page.HOME->{txt("ACOUSTIC RECEIVER",12f,accent,true);txt("Ready to listen",27f,Color.WHITE,true)
+    statusText=card(status,15f,green)
+    listenButton=button("LISTEN",green){calibrating=false;requestMic()};content.addView(listenButton,params(58))
+    stopButton=button("STOP LISTENING",Color.rgb(190,65,65)){stopListening()};stopButton.isEnabled=listening;content.addView(stopButton,params(58))
+    txt("Open the menu for Live Feed, Logs, Settings, Sketches and Wiring.",13f,muted)}
+   Page.LIVE->{txt("LIVE FEED",12f,accent,true);txt("Current receiver activity",24f,Color.WHITE,true);card(status,14f,green)
+    val row=LinearLayout(this).apply{orientation=0}
+    row.addView(reading("TEMPERATURE",temperature,"°C"),LinearLayout.LayoutParams(0,dp(120),1f).apply{marginEnd=dp(6)})
+    row.addView(reading("HUMIDITY",humidity,"%"),LinearLayout.LayoutParams(0,dp(120),1f).apply{marginStart=dp(6)})
+    content.addView(row,params());card(signal,14f,Color.WHITE,"SIGNAL");card(packet,14f,Color.WHITE,"LATEST DECODED PACKET")
+    txt(if(listening)"Microphone active until Stop Listening." else "Microphone stopped. Start from the home screen.",13f,muted)}
+   Page.LOGS->{txt("RECEIVER LOGS",12f,accent,true);txt("Stored locally on this phone",24f,Color.WHITE,true)
+    logText=card(loadLogs(),12f,Color.rgb(218,226,238));logText.typeface=Typeface.MONOSPACE
+    content.addView(button("CLEAR LOGS",Color.rgb(160,75,75)){getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("logs","").apply();logText.text="No logs yet."},params(50))}
+   Page.SETTINGS->{txt("SETTINGS",12f,accent,true);txt("Receiver configuration",24f,Color.WHITE,true)
+    txt("Calibration has its own page. Open it to capture a reference tone generated by the physical Arduino CALIBRATE button.",14f,muted)
+    content.addView(button("CALIBRATION  →",accent){showPage(Page.CALIBRATION)},params(58))
+    txt("AUDIO INPUT",16f,Color.WHITE,true,0,12);txt("48,000 Hz · mono · 16-bit PCM\\n20 ms analysis window · 5 ms analysis hop\\nAvailable AGC, noise suppression and echo cancellation are disabled where Android allows.",13f,muted)
+    txt("Calibration values are saved locally.",13f,muted, false,0,12)}
+   Page.CALIBRATION->{txt("SETTINGS  /  CALIBRATION",12f,accent,true);txt("Buzzer reference calibration",24f,Color.WHITE,true)
+    calibrationText=card(calibrationSummary(),14f,green);txt("HOW TO CALIBRATE",16f,Color.WHITE,true,0,12)
+    txt("1. Keep the phone microphone at the reception position.\\n2. Press START CALIBRATION.\\n3. When capture starts, press the physical CALIBRATE button wired to Arduino D4.\\n4. Arduino emits a 2 kHz reference tone; the app measures and saves it.",14f,muted)
+    content.addView(button("START CALIBRATION",accent){calibrating=true;requestMic()},params(58))
+    content.addView(button("STOP CALIBRATION",Color.rgb(160,75,75)){stopListening()},params(50))
+    txt("The app cannot trigger Arduino. The physical button generates the tone.",12f,muted)}
+   Page.SKETCHES->{txt("ARDUINO SKETCHES",12f,accent,true);txt("Stored in the app",24f,Color.WHITE,true)
+    txt("AcousticRX_Uno_DHT22.ino · Uno R3 · DHT22 · physical CALIBRATE and READ ONCE buttons",13f,muted)
+    content.addView(button("COPY SKETCH",accent){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AcousticRX sketch",sketch));appendLog("Arduino sketch copied.");setStatus("Sketch copied. Paste into Arduino IDE.")},params(52))
+    val code=card(sketch,11f,Color.rgb(218,226,238));code.typeface=Typeface.MONOSPACE;txt("Bundled offline as an app asset.",12f,muted)}
+   Page.WIRING->{txt("WIRING",12f,accent,true);txt("Arduino Uno R3 connection guide",23f,Color.WHITE,true)
+    txt("PUSHBUTTONS",16f,Color.WHITE,true,0,10);mono("CALIBRATE: one leg → D4; opposite leg → GND.\\nREAD ONCE: one leg → D5; opposite leg → GND.\\nBoth use INPUT_PULLUP; no external pull-up resistors. Pressed = LOW.")
+    txt("DHT22 SENSOR",16f,Color.WHITE,true,0,10);mono("VCC → 5V\\nGND → GND\\nDATA → D2\\nBare 4-pin DHT22: 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include it.")
+    txt("ACOUSTIC OUTPUT",16f,Color.WHITE,true,0,10);mono("D9 → existing buzzer / driver signal input\\nArduino GND → driver GND\\nDo NOT connect the 8 Ω, 0.25 W speaker directly to D9. Use a suitable amplifier/driver stage with shared ground.")
+    txt("TEXT WIRING MAP",16f,Color.WHITE,true,0,10)
+    mono("       ARDUINO UNO R3\\n  ┌────────────────────────┐\\n  │ 5V  ───── DHT22 VCC   │\\n  │ GND ───── DHT22 GND   │\\n  │ D2  ───── DHT22 DATA  │\\n  │ D4  ── CAL button ─ GND│\\n  │ D5  ── READ button ─ GND│\\n  │ D9  ── buzzer/driver IN│\\n  │ GND ── driver GND     │\\n  └────────────────────────┘\\n\\nPhone microphone ))) receives signal.")
+    txt("TACTILE SWITCH",16f,Color.WHITE,true,0,10);txt("A typical 4-leg tactile switch has two internally connected legs on each side. Place it across the breadboard centre gap and use one leg from each side. Verify with continuity mode if unsure.",13f,muted)}
+   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);card(status,14f,green);val d=card(diagnostics,12f,Color.rgb(218,226,238));d.typeface=Typeface.MONOSPACE}
+   Page.CONTINUOUS->{txt("CONTINUOUS READING",12f,accent,true);txt("Not implemented yet",24f,Color.WHITE,true)
+    txt("Intentionally a placeholder. No automatic polling or continuous Arduino transmission exists yet. The physical READ ONCE button is the only data-transmission trigger.",14f,muted)}
+  }
+ }
+ private fun txt(s:String,size:Float,color:Int,bold:Boolean=false,l:Int=0,t:Int=0){content.addView(TextView(this).apply{text=s;textSize=size;setTextColor(color);if(bold)typeface=Typeface.DEFAULT_BOLD;setPadding(dp(l),dp(t),0,dp(8))},params())}
+ private fun card(s:String,size:Float,color:Int,heading:String?=null):TextView{val v=TextView(this).apply{text=if(heading==null)s else heading+"\\n"+s;textSize=size;setTextColor(color);setPadding(dp(14),dp(14),dp(14),dp(14));background=round(panel)};content.addView(v,params());return v}
+ private fun mono(s:String){val v=card(s,12f,accent);v.typeface=Typeface.MONOSPACE}
+ private fun reading(label:String,value:String,unit:String):View=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(10),dp(12));background=round(panel)
+  addView(TextView(this@MainActivity).apply{text=label;textSize=11f;setTextColor(muted);typeface=Typeface.DEFAULT_BOLD})
+  addView(TextView(this@MainActivity).apply{text=value;textSize=28f;setTextColor(green);typeface=Typeface.DEFAULT_BOLD;setPadding(0,dp(8),0,0)})
+  addView(TextView(this@MainActivity).apply{text=unit;textSize=12f;setTextColor(muted)})}
+ private fun button(s:String,c:Int,action:()->Unit)=Button(this).apply{text=s;textSize=14f;typeface=Typeface.DEFAULT_BOLD;setTextColor(if(c==green||c==accent)Color.rgb(7,18,30)else Color.WHITE);background=round(c);setOnClickListener{action()}}
+ private fun round(c:Int)=GradientDrawable().apply{setColor(c);cornerRadius=dp(13).toFloat()}
+ private fun params(h:Int=-1)=LinearLayout.LayoutParams(-1,if(h<0)-2 else dp(h)).apply{bottomMargin=dp(9)}
+ private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+ private fun calibrationSummary()=if(calibratedRms>0)"Saved reference RMS: "+calibratedRms+"\\n2 kHz strength: "+String.format(Locale.US,"%.3f",calibratedStrength)else"No calibration saved."
+ private fun setStatus(s:String){status=s;if(::statusText.isInitialized)statusText.text=s}
+ private fun loadLogs()=getSharedPreferences("acousticrx",MODE_PRIVATE).getString("logs","")?.takeIf{it.isNotBlank()}?:"No logs yet."
+ private fun appendLog(s:String){val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(java.util.Date());val p=getSharedPreferences("acousticrx",MODE_PRIVATE);val old=p.getString("logs","")?:""
+  p.edit().putString("logs",(old.lines().filter{it.isNotBlank()}+"["+stamp+"] "+s).takeLast(500).joinToString("\\n")).apply()
+  if(::logText.isInitialized&&page==Page.LOGS)logText.text=loadLogs()}
+ private fun requestMic(){if(Build.VERSION.SDK_INT>=23&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),1001)else startListening()}
+ override fun onRequestPermissionsResult(c:Int,p:Array<out String>,r:IntArray){super.onRequestPermissionsResult(c,p,r);if(c==1001){if(r.isNotEmpty()&&r[0]==PackageManager.PERMISSION_GRANTED)startListening()else{calibrating=false;setStatus("Microphone permission denied.")}}}
+ private fun startListening(){
+  if(listening)return
+  try{
+   val min=AudioRecord.getMinBufferSize(sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+   if(min<=0){calibrating=false;setStatus("48 kHz capture unavailable.");return}
+   val size=max(min*2,windowSize*4);val src=if(Build.VERSION.SDK_INT>=24)MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.MIC
+   var a=createRecorder(src,size);if(a==null||a.state!=AudioRecord.STATE_INITIALIZED){try{a?.release()}catch(_:Exception){};a=createRecorder(MediaRecorder.AudioSource.MIC,size)}
+   val audio=a;if(audio==null||audio.state!=AudioRecord.STATE_INITIALIZED){try{audio?.release()}catch(_:Exception){};calibrating=false;setStatus("Could not initialize microphone.");return}
+   recorder=audio;disableAudio(audio);decoder.reset();audio.startRecording();listening=true;window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+   setStatus(if(calibrating)"Calibration listening. Press physical CALIBRATE on D4."else"Listening. Press physical READ ONCE on D5 to transmit.")
+   appendLog(if(calibrating)"Calibration capture started."else"Microphone listening started.")
+   Thread({captureLoop(audio)},"AcousticRX-Audio").apply{isDaemon=true;start()}
+   if(page==Page.HOME){if(::listenButton.isInitialized)listenButton.isEnabled=false;if(::stopButton.isInitialized)stopButton.isEnabled=true}
+  }catch(e:Exception){listening=false;calibrating=false;setStatus("Audio error: "+(e.message?:"unknown"));appendLog("Audio start failed: "+e.javaClass.simpleName)}
+ }
+ private fun createRecorder(src:Int,size:Int):AudioRecord?=try{AudioRecord(src,sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size)}catch(_:Exception){null}
+ private fun disableAudio(a:AudioRecord){try{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(a.audioSessionId)?.enabled=false}catch(_:Exception){}
+  try{if(NoiseSuppressor.isAvailable())NoiseSuppressor.create(a.audioSessionId)?.enabled=false}catch(_:Exception){}
+  try{if(AcousticEchoCanceler.isAvailable())AcousticEchoCanceler.create(a.audioSessionId)?.enabled=false}catch(_:Exception){}}
+ private fun captureLoop(audio:AudioRecord){
+  val input=ShortArray(hopSize);val ring=ShortArray(windowSize);var pos=0;var seen=0L;var frames=0;var hits=0;var sum=0L;var strengthSum=0.0
+  try{while(listening){val n=audio.read(input,0,input.size,AudioRecord.READ_BLOCKING);if(n<0)throw IllegalStateException("AudioRecord read error "+n)
+   for(i in 0 until n){ring[pos]=input[i];pos=(pos+1)%windowSize;seen++
+    if(seen>=windowSize&&seen%hopSize==0L){val samples=ShortArray(windowSize);for(j in 0 until windowSize)samples[j]=ring[(pos+j)%windowSize];val r=classify(samples)
+     if(calibrating){if(r.tone==Tone.ONE&&r.strength2k>=0.16&&r.level>=35){hits++;sum+=r.level;strengthSum+=r.strength2k}else{hits=0;sum=0;strengthSum=0.0}
+      if(hits>=12){val measured=(sum/hits).toInt();val strength=strengthSum/hits;calibratedRms=measured;calibratedStrength=strength
+       getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("calibrated_buzzer_rms",measured).putFloat("calibrated_strength_2k",strength.toFloat()).putBoolean("buzzer_calibrated",true).apply()
+       calibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=calibrationSummary();setStatus("Calibration saved. Reference RMS: "+measured);appendLog("Calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
+     }else{val event=decoder.accept((seen-windowSize/2)*1000.0/sampleRate,r.tone,r.level)
+      if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 2 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
+       handler.post{signal=s;diagnostics=d;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\\n"+s;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
+      if(event!=null)handler.post{packet=event.raw
+       if(event.temperature!=null&&event.humidity!=null){temperature=String.format(Locale.US,"%.1f",event.temperature);humidity=String.format(Locale.US,"%.1f",event.humidity);setStatus("Received "+temperature+" °C, "+humidity+"% RH.");appendLog("Received T="+temperature+" °C, RH="+humidity+"%.")}
+       else{setStatus("Packet received but payload could not be parsed.");appendLog("Unparsed packet: "+event.raw)}
+       if(page==Page.LIVE)showPage(Page.LIVE)}
+     };frames++
     }
-
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(backgroundColor)
-            setPadding(dp(20), dp(18), dp(20), dp(20))
-        }
-
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scroll.addView(content)
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val title = TextView(this).apply {
-            text = "AcousticRX"
-            textSize = 30f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
-        modeMenuButton = Button(this).apply {
-            text = "⋮"
-            textSize = 24f
-            contentDescription = "Select receiver mode"
-            setOnClickListener { showModeMenu() }
-        }
-        header.addView(modeMenuButton, LinearLayout.LayoutParams(dp(52), dp(48)))
-        content.addView(header)
-
-        val subtitle = TextView(this).apply {
-            text = "Offline acoustic sensor receiver"
-            textSize = 14f
-            setTextColor(muted)
-            setPadding(0, dp(3), 0, dp(18))
-        }
-        content.addView(subtitle)
-
-        modeInfoText = section("PASSIVE MODE · WIRING & SETUP", "")
-        content.addView(modeInfoText, matchWrap())
-        modeInfoText.visibility = android.view.View.GONE
-        copyCodeButton = Button(this).apply {
-            text = "COPY PASSIVE ARDUINO CODE"
-            setOnClickListener { copyArduinoCode() }
-        }
-        content.addView(copyCodeButton, matchWrap())
-        copyCodeButton.visibility = android.view.View.GONE
-
-        statusText = TextView(this).apply {
-            textSize = 14f
-            setTextColor(green)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            background = rounded(panel, 14)
-        }
-        content.addView(statusText, matchWrap())
-
-        val readings = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(14), 0, dp(4))
-        }
-        val tempCard = makeReadingCard("TEMPERATURE", "--.-", "°C")
-        val humCard = makeReadingCard("HUMIDITY", "--.-", "%")
-        temperatureText = tempCard.second
-        humidityText = humCard.second
-        readings.addView(tempCard.first, LinearLayout.LayoutParams(0, dp(125), 1f).apply {
-            marginEnd = dp(6)
-        })
-        readings.addView(humCard.first, LinearLayout.LayoutParams(0, dp(125), 1f).apply {
-            marginStart = dp(6)
-        })
-        content.addView(readings)
-
-        signalText = section("Signal", "Waiting for audio")
-        content.addView(signalText, matchWrap())
-
-        diagnosticsText = section("Live diagnostics", "Tone: waiting\nBits: none\nASCII: none\nTiming: waiting")
-        content.addView(diagnosticsText, matchWrap())
-        diagnosticsText.visibility = android.view.View.GONE
-
-        timelineText = section("Tone timeline", "Start listening to capture the tone timeline.")
-        content.addView(timelineText, matchWrap())
-        timelineText.visibility = android.view.View.GONE
-
-        copyTimelineButton = Button(this).apply {
-            text = "COPY TONE TIMELINE"
-            setOnClickListener { copyToneTimeline() }
-        }
-        content.addView(copyTimelineButton, matchWrap())
-        copyTimelineButton.visibility = android.view.View.GONE
-
-        packetText = section("Last decoded packet", "No packet received yet")
-        content.addView(packetText, matchWrap())
-
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(16), 0, dp(8))
-        }
-        calibrateButton = Button(this).apply {
-            text = "CALIBRATE BUZZER"
-            setOnClickListener { requestAndCalibrate() }
-        }
-        startButton = Button(this).apply {
-            text = "RECEIVE ONCE"
-            setTextColor(Color.WHITE)
-            setBackground(rounded(Color.rgb(22, 163, 74), 12))
-            setOnClickListener { requestAndReceiveOnce() }
-        }
-        stopButton = Button(this).apply {
-            text = "STOP"
-            isEnabled = false
-            setOnClickListener { stopListening() }
-        }
-        controls.addView(calibrateButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
-            marginEnd = dp(6)
-        })
-        controls.addView(startButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
-            marginStart = dp(6)
-        })
-        content.addView(controls)
-        stopButton.visibility = android.view.View.GONE
-        content.addView(stopButton, matchWrap())
-
-        logTitle = TextView(this).apply {
-            text = "RECEIVER LOG"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(muted)
-            setPadding(0, dp(16), 0, dp(8))
-        }
-        content.addView(logTitle)
-        logTitle.visibility = android.view.View.GONE
-
-        logText = TextView(this).apply {
-            text = "AcousticRX initialized.\nProtocol: 3 kHz start, 1/2 kHz FSK, 50 ms tones + 5 ms gaps."
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.rgb(209, 213, 219))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rounded(panel, 12)
-        }
-        content.addView(logText, matchWrap())
-        logText.visibility = android.view.View.GONE
-
-        val footer = TextView(this).apply {
-            text = "Keep this screen open while receiving. No internet or Bluetooth is used."
-            textSize = 12f
-            setTextColor(muted)
-            setPadding(0, dp(14), 0, dp(8))
-        }
-        content.addView(footer)
-
-        root.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        setContentView(root)
-        applyMode(Mode.PASSIVE)
-    }
-
-    private fun makeReadingCard(label: String, initial: String, unit: String): Pair<android.view.View, TextView> {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(10), dp(12))
-            background = rounded(panel, 14)
-        }
-        val labelView = TextView(this).apply {
-            text = label
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(muted)
-        }
-        val value = TextView(this).apply {
-            text = initial
-            textSize = 29f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(green)
-            setPadding(0, dp(8), 0, 0)
-        }
-        val unitView = TextView(this).apply {
-            text = unit
-            textSize = 13f
-            setTextColor(muted)
-        }
-        box.addView(labelView)
-        box.addView(value)
-        box.addView(unitView)
-        return Pair(box, value)
-    }
-
-    private fun section(title: String, value: String): TextView {
-        return TextView(this).apply {
-            text = "$title\n$value"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(panel, 12)
-        }
-    }
-
-    private fun rounded(color: Int, radius: Int): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-        }
-
-    private fun matchWrap() = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-    ).apply { bottomMargin = dp(8) }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun setStatus(message: String) {
-        statusText.text = message
-    }
-
-
-    private fun showModeMenu() {
-        val menu = PopupMenu(this, modeMenuButton)
-        menu.menu.add("Receiver mode: Passive FSK")
-        menu.menu.add("Receiver mode: Active OOK")
-        menu.menu.add("Show / hide setup and Arduino code")
-        menu.menu.add("Show / hide diagnostics and tone timeline")
-        menu.menu.add("Show / hide receiver log")
-        menu.menu.add("Continuous listening (advanced)")
-        menu.menu.add("Copy Arduino sketch")
-        menu.setOnMenuItemClickListener {
-            when (it.title.toString()) {
-                "Receiver mode: Passive FSK" -> applyMode(Mode.PASSIVE)
-                "Receiver mode: Active OOK" -> applyMode(Mode.ACTIVE)
-                "Show / hide setup and Arduino code" -> {
-                    val show = modeInfoText.visibility != android.view.View.VISIBLE
-                    modeInfoText.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                    copyCodeButton.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                }
-                "Show / hide diagnostics and tone timeline" -> {
-                    val show = diagnosticsText.visibility != android.view.View.VISIBLE
-                    val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                    diagnosticsText.visibility = v
-                    timelineText.visibility = v
-                    copyTimelineButton.visibility = v
-                }
-                "Show / hide receiver log" -> {
-                    val show = logText.visibility != android.view.View.VISIBLE
-                    val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                    logTitle.visibility = v
-                    logText.visibility = v
-                }
-                "Continuous listening (advanced)" -> {
-                    singleShot = false
-                    calibrating = false
-                    requestAndStart()
-                }
-                "Copy Arduino sketch" -> copyArduinoCode()
-            }
-            true
-        }
-        menu.show()
-    }
-
-    private fun applyMode(mode: Mode) {
-        if (listening) stopListening()
-        selectedMode = mode
-        decoder.reset()
-        activeDecoder.reset()
-        clearToneTimeline()
-        packetText.text = "Last decoded packet\nNo packet received yet"
-        temperatureText.text = "--.-"
-        humidityText.text = "--.-"
-        if (mode == Mode.PASSIVE) {
-            modeInfoText.text = """PASSIVE MODE · FREQUENCY-TONE FSK
-
-                |WIRING
-                |Keep the same direct buzzer-to-Arduino output/GND wiring already tested.
-                |DHT22 VCC → 5V; GND → GND; DATA → D2. Bare 4-pin DHT22 needs a 4.7kΩ–10kΩ DATA-to-5V pull-up.
-                |
-                |PROTOCOL
-                |3 kHz start (200 ms), then 100 ms silence. 1 kHz = 0; 2 kHz = 1.
-                |Each data tone is 50 ms followed by 5 ms silence. ASCII bytes are MSB-first.
-                |
-                |CALIBRATION
-                |Tap CALIBRATE BUZZER, then reset the Arduino. It plays a 2 kHz reference tone at startup.
-                |
-                |RECEIVE
-                |Tap RECEIVE ONCE. The app stops after one valid packet; the Arduino sketch repeats every 5 seconds.
-            """.trimMargin()
-            copyCodeButton.text = "COPY PASSIVE FSK ARDUINO CODE"
-            diagnosticsText.text = "Live diagnostics\nMode: passive FSK\nTone: waiting\nBits: none\nASCII: none"
-            setStatus("Passive frequency-tone mode selected.")
-        startButton.text = "RECEIVE ONCE"
-        } else {
-            modeInfoText.text = """ACTIVE MODE · MORSE-STYLE ON/OFF PULSES
-
-                |WIRING
-                |Use the same direct buzzer-to-Arduino output/GND connection already tested with tone().
-                |DHT22 VCC → 5V; GND → GND; DATA → D2. Bare 4-pin DHT22 needs a 4.7kΩ–10kΩ DATA-to-5V pull-up.
-                |No BC547 or external supply is specified. This uses the same Arduino output, turning its 2 kHz tone on and off.
-                |
-                |PROTOCOL
-                |Start: 800 ms tone, then 400 ms silence.
-                |Each bit is a 200 ms slot: 0 = 50 ms tone + 150 ms silence; 1 = 150 ms tone + 50 ms silence.
-                |Frame: length byte + ASCII payload + CRC-8. Bits are MSB-first.
-                |
-                |CALIBRATION
-                |Tap CALIBRATE BUZZER, then reset the Arduino. It plays a 2 kHz reference tone at startup.
-                |
-                |RECEIVE
-                |Tap RECEIVE ONCE. The app stops after one CRC-valid packet; the Arduino sketch repeats every 5 seconds.
-            """.trimMargin()
-            copyCodeButton.text = "COPY ACTIVE PULSE ARDUINO CODE"
-            diagnosticsText.text = "Live diagnostics\nMode: active pulse decoding\nWaiting for 800 ms start tone"
-            setStatus("Active pulse mode selected.")
-        startButton.text = "RECEIVE ONCE"
-        }
-        appendLog(if (mode == Mode.PASSIVE) "Switched to passive FSK mode." else "Switched to active pulse mode.")
-    }
-
-    private fun copyArduinoCode() {
-        val code = if (selectedMode == Mode.PASSIVE) passiveArduinoCode else activeArduinoCode
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("AcousticRX Arduino sketch", code))
-        copyCodeButton.text = "ARDUINO CODE COPIED"
-        appendLog(if (selectedMode == Mode.PASSIVE) "Passive FSK Arduino sketch copied." else "Active pulse Arduino sketch copied.")
-    }
-
-    private fun appendLog(message: String) {
-        val old = logText.text.toString().lines().takeLast(35).joinToString("\n")
-        logText.text = if (old.isBlank()) message else "$old\n$message"
-    }
-
-    private fun clearToneTimeline() {
-        synchronized(timelineLock) {
-            toneTimeline.clear()
-        }
-        timelineStartMs = null
-        timelineText.text = "Tone timeline\nWaiting for the 3 kHz start marker…"
-    }
-
-    private fun addToneTimelineLine(line: String) {
-        synchronized(timelineLock) {
-            toneTimeline.add(line)
-            if (toneTimeline.size > 1800) {
-                toneTimeline.removeAt(0)
-            }
-        }
-    }
-
-    private fun timelineSnapshot(): String {
-        val diagnostic = diagnosticsText.text.toString()
-        val timeline = synchronized(timelineLock) {
-            if (toneTimeline.isEmpty()) {
-                "No tone timeline captured yet."
-            } else {
-                "AcousticRX tone timeline (5 ms analysis hop)\n" +
-                    toneTimeline.joinToString("\n")
-            }
-        }
-        return "LIVE DECODER SNAPSHOT\n$diagnostic\n\n$timeline"
-    }
-
-    private fun refreshTimelineView() {
-        val lines = synchronized(timelineLock) {
-            toneTimeline.takeLast(28).toList()
-        }
-        timelineText.text = "Tone timeline (relative to start marker)\n" +
-            if (lines.isEmpty()) "Waiting for start marker…" else lines.joinToString("\n")
-    }
-
-    private fun copyToneTimeline() {
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("AcousticRX tone timeline", timelineSnapshot()))
-        copyTimelineButton.text = "COPIED"
-        appendLog("Tone timeline copied to clipboard.")
-    }
-
-    private fun requestAndStart() {
-        singleShot = false
-        calibrating = false
-        requestMicrophoneAndStart()
-    }
-
-    private fun requestAndReceiveOnce() {
-        singleShot = true
-        calibrating = false
-        requestMicrophoneAndStart()
-    }
-
-    private fun requestAndCalibrate() {
-        singleShot = false
-        calibrating = true
-        requestMicrophoneAndStart()
-    }
-
-    private fun requestMicrophoneAndStart() {
-        if (Build.VERSION.SDK_INT >= 23 &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1001)
-        } else {
-            startListening()
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1001) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startListening()
-            } else {
-                setStatus("Microphone permission was denied.")
-            }
-        }
-    }
-
-    private fun startListening() {
-        if (listening) return
-        try {
-            val minBuffer = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBuffer <= 0) {
-                setStatus("This device did not accept 48 kHz microphone capture.")
-                return
-            }
-
-            val bufferBytes = max(minBuffer * 2, windowSize * 4)
-            val preferredSource = if (Build.VERSION.SDK_INT >= 24) {
-                MediaRecorder.AudioSource.UNPROCESSED
-            } else {
-                MediaRecorder.AudioSource.MIC
-            }
-
-            var candidate = createRecorder(preferredSource, bufferBytes)
-            if (candidate == null || candidate.state != AudioRecord.STATE_INITIALIZED) {
-                try { candidate?.release() } catch (_: Exception) {}
-                candidate = createRecorder(MediaRecorder.AudioSource.MIC, bufferBytes)
-            }
-
-            val activeAudio = candidate
-            if (activeAudio == null || activeAudio.state != AudioRecord.STATE_INITIALIZED) {
-                try { activeAudio?.release() } catch (_: Exception) {}
-                setStatus("Could not initialize the microphone at 48 kHz.")
-                return
-            }
-
-            recorder = activeAudio
-            disableAudioProcessing(activeAudio)
-            decoder.reset()
-            activeDecoder.reset()
-            clearToneTimeline()
-            activeAudio.startRecording()
-            listening = true
-            startButton.isEnabled = false
-            calibrateButton.isEnabled = false
-            stopButton.isEnabled = true
-            stopButton.visibility = android.view.View.VISIBLE
-            setStatus(when {
-                calibrating -> "Waiting for the 2 kHz reference tone. Reset the Arduino now."
-                singleShot -> "Listening for one valid packet…"
-                else -> "Continuous listening. Start the Arduino transmitter."
-            })
-            appendLog(if (calibrating) "Buzzer calibration started." else if (singleShot) "One-shot reception started." else "Continuous listening started.")
-
-            audioThread = Thread({ captureLoop(activeAudio) }, "AcousticRX-Audio").apply {
-                isDaemon = true
-                start()
-            }
-        } catch (e: Exception) {
-            listening = false
-            setStatus("Audio error: " + (e.message ?: "unknown error"))
-            appendLog("Audio start failed: " + e.javaClass.simpleName)
-            startButton.isEnabled = true
-            stopButton.isEnabled = false
-        }
-    }
-
-    private fun createRecorder(source: Int, bufferBytes: Int): AudioRecord? {
-        return try {
-            AudioRecord(
-                source,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferBytes
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun disableAudioProcessing(audio: AudioRecord) {
-        try {
-            if (AutomaticGainControl.isAvailable()) {
-                AutomaticGainControl.create(audio.audioSessionId)?.enabled = false
-            }
-        } catch (_: Exception) {}
-        try {
-            if (NoiseSuppressor.isAvailable()) {
-                NoiseSuppressor.create(audio.audioSessionId)?.enabled = false
-            }
-        } catch (_: Exception) {}
-        try {
-            if (AcousticEchoCanceler.isAvailable()) {
-                AcousticEchoCanceler.create(audio.audioSessionId)?.enabled = false
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun captureLoop(audio: AudioRecord) {
-        val input = ShortArray(hopSize)
-        val ring = ShortArray(windowSize)
-        var ringPosition = 0
-        var samplesSeen = 0L
-        var frames = 0
-        var calibrationHits = 0
-        var calibrationLevelSum = 0L
-        var calibrationStrengthSum = 0.0
-
-        try {
-            while (listening) {
-                val count = audio.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
-                if (count < 0) {
-                    throw IllegalStateException("AudioRecord read error " + count)
-                }
-                for (i in 0 until count) {
-                    ring[ringPosition] = input[i]
-                    ringPosition = (ringPosition + 1) % windowSize
-                    samplesSeen++
-
-                    if (samplesSeen >= windowSize && samplesSeen % hopSize == 0L) {
-                        val ordered = ShortArray(windowSize)
-                        for (j in 0 until windowSize) {
-                            ordered[j] = ring[(ringPosition + j) % windowSize]
-                        }
-                        val result = classify(ordered)
-                        val centerMs = (samplesSeen - windowSize / 2) * 1000.0 / sampleRate
-                        if (calibrating) {
-                            if (result.tone == Tone.ONE && result.strength2k >= 0.16 && result.level >= 35) {
-                                calibrationHits++
-                                calibrationLevelSum += result.level
-                                calibrationStrengthSum += result.strength2k
-                            } else {
-                                calibrationHits = 0
-                                calibrationLevelSum = 0L
-                                calibrationStrengthSum = 0.0
-                            }
-                            if (calibrationHits >= 12) {
-                                val measured = (calibrationLevelSum / calibrationHits).toInt()
-                                val measuredStrength = calibrationStrengthSum / calibrationHits
-                                calibratedRms = measured
-                                activeDecoder.setCalibration(measured, measuredStrength)
-                                getSharedPreferences("acousticrx", MODE_PRIVATE).edit()
-                                    .putInt("calibrated_buzzer_rms", measured)
-                                    .putFloat("calibrated_strength_2k", measuredStrength.toFloat())
-                                    .putBoolean("buzzer_calibrated", true).apply()
-                                calibrating = false
-                                listening = false
-                                mainHandler.post {
-                                    setStatus("Buzzer calibrated. Reference level: $measured RMS.")
-                                    appendLog("Buzzer calibration saved; reference RMS=$measured.")
-                                    calibrateButton.isEnabled = true
-                                    startButton.isEnabled = true
-                                }
-                                break
-                            }
-                            if (frames % 4 == 0) mainHandler.post {
-                                if (listening && calibrating) {
-                                    signalText.text = "Signal\nCalibration input RMS ${result.level}"
-                                    diagnosticsText.text = "Calibration\nListening for a sustained 2 kHz reference tone."
-                                }
-                            }
-                            frames++
-                            continue
-                        }
-                        val activeMode = selectedMode == Mode.ACTIVE
-                        val event = if (activeMode) activeDecoder.accept(centerMs, result.level, result.strength2k)
-                            else decoder.accept(centerMs, result.tone, result.level)
-                        frames++
-
-                        val startDetected = if (activeMode) activeDecoder.takeStartEvent() else decoder.takeStartEvent()
-                        if (startDetected) {
-                            timelineStartMs = centerMs
-                            addToneTimelineLine(String.format(
-                                Locale.US, "+%8.1f ms | START MARKER CONFIRMED | %s | RMS %d",
-                                0.0, if (activeMode) "800 ms pulse start" else result.tone.label, result.level
-                            ))
-                            mainHandler.post {
-                                if (listening) {
-                                    setStatus(if (activeMode) "Active start tone detected." else "3 kHz start marker detected.")
-                                    appendLog(if (activeMode) "800 ms active start tone confirmed." else "3 kHz FSK start marker confirmed.")
-                                }
-                            }
-                        }
-
-                        val markerTime = timelineStartMs
-                        if (markerTime != null && centerMs > markerTime) {
-                            val relativeMs = centerMs - markerTime
-                            val timelineLabel = if (activeMode) { if (activeDecoder.lastLoud) "BUZZER ON" else "silence / OFF" } else result.tone.label
-                            addToneTimelineLine(String.format(
-                                Locale.US, "+%8.1f ms | %-20s | RMS %d",
-                                relativeMs, timelineLabel, result.level
-                            ))
-                        }
-
-                        if (frames % 4 == 0) {
-                            val diagnostic = if (activeMode) activeDecoder.diagnosticSnapshot(result.level) else decoder.diagnosticSnapshot(result)
-                            mainHandler.post {
-                                if (listening) {
-                                    signalText.text = if (activeMode) "Signal\nInput level " + result.level + " · " + (if (activeDecoder.lastLoud) "BUZZER ON" else "silence / OFF") else "Signal\nInput level " + result.level + " · " + result.tone.label
-                                    diagnosticsText.text = "Live diagnostics\n" + diagnostic
-                                    refreshTimelineView()
-                                }
-                            }
-                        }
-
-                        if (event != null) {
-                            val stopAfterPacket = singleShot
-                            if (stopAfterPacket) listening = false
-                            mainHandler.post {
-                                packetText.text = "Last decoded packet\n" + event.raw
-                                if (event.temperature != null && event.humidity != null) {
-                                    temperatureText.text = String.format(Locale.US, "%.1f", event.temperature)
-                                    humidityText.text = String.format(Locale.US, "%.1f", event.humidity)
-                                    setStatus("Reading received successfully.")
-                                    appendLog("RX  T=" + event.temperature + " °C  RH=" + event.humidity + "%")
-                                } else {
-                                    setStatus("Packet received, but its text did not match the expected format.")
-                                    appendLog("Unparsed packet: " + event.raw)
-                                }
-                                if (stopAfterPacket) {
-                                    setStatus("One-shot reception complete. Microphone stopped.")
-                                    appendLog("One-shot receiver stopped after one packet.")
-                                }
-                            }
-                        }
-                        if (singleShot && event != null) break
-
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            if (listening) {
-                mainHandler.post {
-                    setStatus("Microphone stopped: " + (e.message ?: "audio error"))
-                    appendLog("Capture error: " + e.javaClass.simpleName)
-                }
-            }
-        } finally {
-            try { audio.stop() } catch (_: Exception) {}
-            try { audio.release() } catch (_: Exception) {}
-            if (recorder === audio) recorder = null
-            listening = false
-            mainHandler.post {
-                startButton.isEnabled = true
-                calibrateButton.isEnabled = true
-                stopButton.isEnabled = false
-                stopButton.visibility = android.view.View.GONE
-                if (statusText.text.toString().startsWith("Listening")) {
-                    setStatus("Stopped.")
-                }
-            }
-        }
-    }
-
-    private fun stopListening() {
-        if (!listening) return
-        listening = false
-        setStatus("Stopping microphone…")
-        try { recorder?.stop() } catch (_: Exception) {}
-        startButton.isEnabled = true
-        calibrateButton.isEnabled = true
-        stopButton.isEnabled = false
-        stopButton.visibility = android.view.View.GONE
-    }
-
-    override fun onDestroy() {
-        stopListening()
-        super.onDestroy()
-    }
+   }
+  }}catch(e:Exception){if(listening)handler.post{setStatus("Microphone error: "+(e.message?:"capture failed"));appendLog("Capture error: "+e.javaClass.simpleName)}}
+  finally{try{audio.stop()}catch(_:Exception){};try{audio.release()}catch(_:Exception){};if(recorder===audio)recorder=null;listening=false
+   handler.post{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(!status.startsWith("Calibration saved"))setStatus(if(calibrating)"Calibration capture stopped."else"Microphone stopped.");if(page==Page.HOME){if(::listenButton.isInitialized)listenButton.isEnabled=true;if(::stopButton.isInitialized)stopButton.isEnabled=false}}}
+ }
+ private fun stopListening(){calibrating=false;if(!listening){setStatus("Microphone is stopped.");return};listening=false;setStatus("Stopping microphone…");try{recorder?.stop()}catch(_:Exception){};window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);appendLog("Microphone listening stopped.")}
+ override fun onDestroy(){stopListening();super.onDestroy()}
 
     private enum class Tone(val label: String) {
         ZERO("1 kHz / bit 0"),
@@ -979,149 +255,6 @@ class MainActivity : Activity() {
         return sqrt(max(0.0, power)) / samples.size
     }
 
-
-    private class ActiveDecoder {
-        private enum class State { WAIT_START, READ_BITS }
-        private var state = State.WAIT_START
-        private var noiseFloor = 35.0
-        private var calibratedLevel = 0.0
-        private var calibratedStrength = 0.0
-        private var firstLoudMs: Double? = null
-        private var dataStartMs = 0.0
-        private var nextBit = 0
-        private var currentByte = 0
-        private var bitsInByte = 0
-        private val bytes = ArrayList<Int>()
-        private var expectedBytes = -1
-        private var sampleLoudCount = 0
-        private var sampleCount = 0
-        private var startEvent = false
-        private var packetEvent: AcousticDecoder.Packet? = null
-        var lastLoud = false
-            private set
-
-        fun reset() {
-            state = State.WAIT_START
-            noiseFloor = 35.0
-            firstLoudMs = null
-            dataStartMs = 0.0
-            nextBit = 0
-            currentByte = 0
-            bitsInByte = 0
-            bytes.clear()
-            expectedBytes = -1
-            sampleLoudCount = 0
-            sampleCount = 0
-            startEvent = false
-            packetEvent = null
-            lastLoud = false
-        }
-
-        fun setCalibration(level: Int, strength: Double) {
-            calibratedLevel = level.toDouble()
-            calibratedStrength = strength
-        }
-
-        fun takeStartEvent(): Boolean {
-            val value = startEvent
-            startEvent = false
-            return value
-        }
-
-        fun diagnosticSnapshot(level: Int): String {
-            val threshold = max(max(90.0, noiseFloor * 2.5), calibratedLevel * 0.20)
-            val decision = if (lastLoud) "BUZZER ON" else "silence / OFF"
-            val frame = if (expectedBytes > 0) "${bytes.size}/$expectedBytes" else "length pending"
-            return "Mode: OOK pulse-width | RMS $level" +
-                "\nAdaptive ON threshold: " + threshold.toInt() +
-                "\nCurrent decision: $decision" +
-                "\nDecoder: $state | sampled bits: $nextBit" +
-                "\nFrame bytes: $frame" +
-                "\nCRC-8: checked when complete"
-        }
-
-        fun accept(timeMs: Double, level: Int, strength2k: Double): AcousticDecoder.Packet? {
-            val threshold = max(max(90.0, noiseFloor * 2.5), calibratedLevel * 0.20)
-            val toneThreshold = max(0.16, calibratedStrength * 0.50)
-            val loud = level >= threshold && strength2k >= toneThreshold
-            lastLoud = loud
-            if (state == State.WAIT_START) {
-                if (!loud) {
-                    noiseFloor = noiseFloor * 0.98 + level * 0.02
-                    firstLoudMs = null
-                } else {
-                    if (firstLoudMs == null) firstLoudMs = timeMs
-                    if (timeMs - (firstLoudMs ?: timeMs) >= 600.0) {
-                        state = State.READ_BITS
-                        dataStartMs = (firstLoudMs ?: timeMs) + 1200.0
-                        startEvent = true
-                        nextBit = 0
-                        currentByte = 0
-                        bitsInByte = 0
-                        bytes.clear()
-                        expectedBytes = -1
-                    }
-                }
-                return null
-            }
-
-            val target = dataStartMs + nextBit * 200.0 + 100.0
-            if (timeMs < target - 12.0 || timeMs > target + 12.0) return null
-            sampleCount++
-            if (loud) sampleLoudCount++
-            if (sampleCount >= 3) {
-                appendBit(if (sampleLoudCount >= 2) 1 else 0)
-                sampleCount = 0
-                sampleLoudCount = 0
-            }
-            val result = packetEvent
-            packetEvent = null
-            return result
-        }
-
-        private fun appendBit(bit: Int) {
-            currentByte = (currentByte shl 1) or bit
-            bitsInByte++
-            nextBit++
-            if (bitsInByte == 8) {
-                bytes.add(currentByte)
-                currentByte = 0
-                bitsInByte = 0
-                if (bytes.size == 1) expectedBytes = bytes[0] + 2
-                if (expectedBytes > 0 && bytes.size == expectedBytes) {
-                    val length = bytes[0]
-                    val payload = bytes.subList(1, 1 + length).map { it.toByte() }.toByteArray()
-                    val receivedCrc = bytes[length + 1]
-                    val calculatedCrc = crc8(bytes.subList(0, length + 1))
-                    val raw = payload.toString(Charsets.US_ASCII)
-                    if (receivedCrc == calculatedCrc) {
-                        val match = Regex("""T:([-+]?\d+(?:\.\d+)?),H:([-+]?\d+(?:\.\d+)?)""").matchEntire(raw.trim())
-                        val temp = match?.groupValues?.get(1)?.toDoubleOrNull()
-                        val humidity = match?.groupValues?.get(2)?.toDoubleOrNull()
-                        packetEvent = AcousticDecoder.Packet(raw, temp, humidity)
-                    }
-                    state = State.WAIT_START
-                    firstLoudMs = null
-                    nextBit = 0
-                    currentByte = 0
-                    bitsInByte = 0
-                    bytes.clear()
-                    expectedBytes = -1
-                }
-            }
-        }
-
-        private fun crc8(values: List<Int>): Int {
-            var crc = 0
-            for (value in values) {
-                crc = crc xor value
-                repeat(8) {
-                    crc = if ((crc and 0x80) != 0) ((crc shl 1) xor 0x07) and 0xFF else (crc shl 1) and 0xFF
-                }
-            }
-            return crc
-        }
-    }
 
     private class AcousticDecoder {
         data class Packet(
