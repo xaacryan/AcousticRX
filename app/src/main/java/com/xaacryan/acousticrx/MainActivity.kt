@@ -748,7 +748,7 @@ class MainActivity : Activity() {
                             }
                             mainHandler.post {
                                 if (listening) {
-                                    signalText.text = "Signal\nInput level " + result.level + " · " + result.tone.label
+                                    signalText.text = if (activeMode) {\n                                        "Signal\nInput level " + result.level + " · " + if (result.level >= 300) "BUZZER ON" else "silence / low level"\n                                    } else {\n                                        "Signal\nInput level " + result.level + " · " + result.tone.label\n                                    }
                                     diagnosticsText.text = "Live diagnostics\n" + diagnostic
                                     refreshTimelineView()
                                 }
@@ -945,8 +945,7 @@ class MainActivity : Activity() {
             val bit = if (sampleCount > 0 && loudSamples * 2 >= sampleCount) 1 else 0
             sampleCount = 0
             loudSamples = 0
-            appendBit(bit)
-            return null
+            return appendBit(bit)
         }
 
         private fun appendBit(bit: Int): AcousticDecoder.Packet? {
@@ -995,7 +994,7 @@ class MainActivity : Activity() {
         }
 
         private fun parse(raw: String): AcousticDecoder.Packet? {
-            val regex = Regex("""T:([-+]?\\d+(?:\\.\\d+)?),H:([-+]?\\d+(?:\\.\\d+)?)""")
+            val regex = Regex("""T:([-+]?\d+(?:\.\d+)?),H:([-+]?\d+(?:\.\d+)?)""")
             val match = regex.matchEntire(raw.trim()) ?: return null
             return AcousticDecoder.Packet(
                 raw,
