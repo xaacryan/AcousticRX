@@ -86,7 +86,7 @@ class MainActivity : Activity() {
   when(p){
    Page.HOME->{txt("ACOUSTIC RECEIVER",12f,accent,true);txt("Ready to listen",27f,Color.WHITE,true)
     statusText=card(status,15f,green)
-    listenButton=button("LISTEN",green){calibrating=false;requestMic()};content.addView(listenButton,params(58))
+    listenButton=button("LISTEN",green){calibrating=false;requestMic()};listenButton.isEnabled=!listening;content.addView(listenButton,params(58))
     stopButton=button("STOP LISTENING",Color.rgb(190,65,65)){stopListening()};stopButton.isEnabled=listening;content.addView(stopButton,params(58))
     txt("Open the menu for Live Feed, Logs, Settings, Sketches and Wiring.",13f,muted)}
    Page.LIVE->{txt("LIVE FEED",12f,accent,true);txt("Current receiver activity",24f,Color.WHITE,true);card(status,14f,green)
@@ -120,7 +120,7 @@ class MainActivity : Activity() {
     txt("TEXT WIRING MAP",16f,Color.WHITE,true,0,10)
     mono("       ARDUINO UNO R3\\n  ┌────────────────────────┐\\n  │ 5V  ───── DHT22 VCC   │\\n  │ GND ───── DHT22 GND   │\\n  │ D2  ───── DHT22 DATA  │\\n  │ D4  ── CAL button ─ GND│\\n  │ D5  ── READ button ─ GND│\\n  │ D9  ── buzzer/driver IN│\\n  │ GND ── driver GND     │\\n  └────────────────────────┘\\n\\nPhone microphone ))) receives signal.")
     txt("TACTILE SWITCH",16f,Color.WHITE,true,0,10);txt("A typical 4-leg tactile switch has two internally connected legs on each side. Place it across the breadboard centre gap and use one leg from each side. Verify with continuity mode if unsure.",13f,muted)}
-   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);card(status,14f,green);diagnosticsText=card(diagnostics,12f,Color.rgb(218,226,238));diagnosticsText.typeface=Typeface.MONOSPACE}
+   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);statusText=card(status,14f,green);diagnosticsText=card(diagnostics,12f,Color.rgb(218,226,238));diagnosticsText.typeface=Typeface.MONOSPACE}
    Page.CONTINUOUS->{txt("CONTINUOUS READING",12f,accent,true);txt("Not implemented yet",24f,Color.WHITE,true)
     txt("Intentionally a placeholder. No automatic polling or continuous Arduino transmission exists yet. The physical READ ONCE button is the only data-transmission trigger.",14f,muted)}
   }
