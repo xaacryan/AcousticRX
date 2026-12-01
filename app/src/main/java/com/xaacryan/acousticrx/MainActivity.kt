@@ -567,18 +567,19 @@ class MainActivity : Activity() {
             val targetCenter = dataStartMs + 25.0 + bitIndex * 55.0
             if (timeMs < targetCenter - 13.0) return null
             if (timeMs > targetCenter + 13.0) {
+                // A missed bit slot or the long end-of-packet silence.
+                // Try parsing what we have before resetting.
+                val packet = parse(message.toString())
                 reset()
-                return null
+                return packet
             }
 
             when (tone) {
                 Tone.ZERO -> appendBit(0)
                 Tone.ONE -> appendBit(1)
-                Tone.START, Tone.NONE -> {
-                    val packet = parse(message.toString())
-                    reset()
-                    return packet
-                }
+                // Do not treat a quiet/unclear frame inside the sampling
+                // window as packet end. The 5 ms inter-bit gap can cause it.
+                Tone.START, Tone.NONE -> Unit
             }
             return null
         }
