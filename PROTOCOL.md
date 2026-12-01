@@ -1,34 +1,40 @@
-# AcousticRX wire protocol
+# AcousticRX protocols
 
-AcousticRX uses the original, tested passive frequency-shift keying (FSK) protocol. The Arduino Uno drives the buzzer with `tone()`; the receiver identifies the frequency of each tone.
+The app has two separately selectable modes. Select them from the three-dot menu in the app header.
+
+## Passive frequency-tone FSK
 
 | Signal | Duration | Meaning |
 |---|---:|---|
 | 3000 Hz | 200 ms | Packet start |
-| Silence | 100 ms | Start/data separator |
+| Silence | 100 ms | Separator |
 | 1000 Hz | 50 ms | Bit 0 |
 | 2000 Hz | 50 ms | Bit 1 |
-| Silence | 5 ms | Between data bits |
-| Silence | 5 seconds | Repeated-packet delay in the supplied sketch |
+| Silence | 5 ms | Inter-bit gap |
 
-The payload is ASCII, for example `T:25.0,H:74.6`. Each byte is transmitted most-significant bit first. There is no length field or checksum in this version.
+ASCII payload, MSB-first. Example: `T:25.0,H:74.6`. No length or checksum in this legacy mode.
 
-## Receiver timing and detection
+## Active pulse-width OOK
 
-- Audio input: mono, 48 kHz, 16-bit PCM.
-- Analysis window: 960 samples (20 ms). This is exactly 20 cycles at 1 kHz, 40 cycles at 2 kHz and 60 cycles at 3 kHz, avoiding the off-bin frequency mismatch of the previous 1024-sample window.
-- Hop: 240 samples (5 ms), giving finer timing resolution than the previous 512-sample hop.
-- Frequency detector: Goertzel magnitude at 1, 2 and 3 kHz.
-- Available Android automatic gain control, noise suppression and echo cancellation effects are disabled where possible.
+The Arduino emits a 2 kHz carrier only during ON periods.
 
-The receiver confirms the start marker, then samples each data bit near the centre of its 50 ms tone. The end-of-packet silence lets it finish parsing the ASCII payload.
+| Signal | Duration | Meaning |
+|---|---:|---|
+| 2 kHz ON | 800 ms | Start marker |
+| Silence | 400 ms | Separator |
+| 2 kHz ON | 50 ms of 200 ms | Bit 0 |
+| 2 kHz ON | 150 ms of 200 ms | Bit 1 |
 
-## Electrical connections
+Each bit slot is exactly 200 ms. The receiver samples around 100 ms into the slot: a 50 ms pulse has ended (0), while a 150 ms pulse is still present (1).
 
-- Keep the buzzer on the same direct Arduino output/GND connection that was already tested successfully with `tone()`. The supplied sketch uses D9.
-- DHT22: VCC → 5V, GND → GND, DATA → D2.
-- A bare 4-pin DHT22 requires a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include this resistor.
+Frame format: one unsigned length byte, that many ASCII payload bytes, then one CRC-8 byte. Bytes and bits are MSB-first. CRC-8 uses polynomial 0x07 and initial value 0.
 
-This FSK circuit does not call for the previously documented BC547, 12 V supply, flyback diode or active-buzzer pulse-width mode. Those instructions were based on an unverified buzzer identification and have been removed.
+The active sketch uses the same direct buzzer-to-Arduino output/GND connection already tested with `tone()`. It makes no assumption about the buzzer's model or supply rating. It does not require the previously added BC547 or an external supply.
 
-Install **DHT sensor library by Adafruit** in Arduino Library Manager.
+## Sensor wiring
+
+DHT22 VCC → Arduino 5V; GND → Arduino GND; DATA → D2. A bare 4-pin DHT22 requires a 4.7 kΩ–10 kΩ DATA-to-5V pull-up; many 3-pin modules include one. Both Arduino sketches use D9 for the buzzer.
+
+## Receiver signal processing
+
+48 kHz mono PCM, 960-sample (20 ms) windows and 240-sample (5 ms) hops. The FSK detector uses Goertzel magnitudes at 1, 2 and 3 kHz. The OOK detector uses RMS-based adaptive thresholding and samples each pulse-width slot near its centre.
