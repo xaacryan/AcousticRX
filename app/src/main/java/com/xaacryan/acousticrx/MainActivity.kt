@@ -565,8 +565,8 @@ class MainActivity : Activity() {
             }
 
             val targetCenter = dataStartMs + 25.0 + bitIndex * 55.0
-            if (timeMs < targetCenter - 6.0) return null
-            if (timeMs > targetCenter + 6.0) {
+            if (timeMs < targetCenter - 13.0) return null
+            if (timeMs > targetCenter + 13.0) {
                 reset()
                 return null
             }
