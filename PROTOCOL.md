@@ -1,10 +1,6 @@
-# AcousticRX wire protocols
+# AcousticRX wire protocol
 
-AcousticRX supports two acoustic transmitter modes. Select the matching mode from the app's three-dot menu.
-
-## Passive mode — FSK
-
-The transmitter must use a passive piezo buzzer/transducer.
+AcousticRX uses the original, tested passive frequency-shift keying (FSK) protocol. The Arduino Uno drives the buzzer with `tone()`; the receiver identifies the frequency of each tone.
 
 | Signal | Duration | Meaning |
 |---|---:|---|
@@ -13,35 +9,26 @@ The transmitter must use a passive piezo buzzer/transducer.
 | 1000 Hz | 50 ms | Bit 0 |
 | 2000 Hz | 50 ms | Bit 1 |
 | Silence | 5 ms | Between data bits |
-| Silence | 500 ms or longer | Packet end |
+| Silence | 5 seconds | Repeated-packet delay in the supplied sketch |
 
-The payload is ASCII such as `T:25.0,H:74.6`. Each byte is transmitted most-significant bit first. This is the original protocol and has no length field or checksum.
+The payload is ASCII, for example `T:25.0,H:74.6`. Each byte is transmitted most-significant bit first. There is no length field or checksum in this version.
 
-## Active mode — pulse-width OOK
+## Receiver timing and detection
 
-This mode works with a fixed-frequency active buzzer: data is represented by beep duration, not pitch.
+- Audio input: mono, 48 kHz, 16-bit PCM.
+- Analysis window: 960 samples (20 ms). This is exactly 20 cycles at 1 kHz, 40 cycles at 2 kHz and 60 cycles at 3 kHz, avoiding the off-bin frequency mismatch of the previous 1024-sample window.
+- Hop: 240 samples (5 ms), giving finer timing resolution than the previous 512-sample hop.
+- Frequency detector: Goertzel magnitude at 1, 2 and 3 kHz.
+- Available Android automatic gain control, noise suppression and echo cancellation effects are disabled where possible.
 
-| Signal | Duration | Meaning |
-|---|---:|---|
-| Buzzer ON | 800 ms | Packet start |
-| Silence | 400 ms | Start/data separator |
-| 50 ms ON + 150 ms OFF | 200 ms slot | Bit 0 |
-| 150 ms ON + 50 ms OFF | 200 ms slot | Bit 1 |
+The receiver confirms the start marker, then samples each data bit near the centre of its 50 ms tone. The end-of-packet silence lets it finish parsing the ASCII payload.
 
-All bytes are transmitted most-significant bit first. The frame is:
+## Electrical connections
 
-1. One unsigned length byte (number of payload bytes).
-2. The ASCII payload, e.g. `T:25.0,H:74.6`.
-3. One CRC-8 byte, polynomial 0x07, initial value 0, no reflection, no final XOR.
+- Keep the buzzer on the same direct Arduino output/GND connection that was already tested successfully with `tone()`. The supplied sketch uses D9.
+- DHT22: VCC → 5V, GND → GND, DATA → D2.
+- A bare 4-pin DHT22 requires a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include this resistor.
 
-The receiver samples each bit around the midpoint of its 200 ms slot. It accepts a frame only when the received CRC-8 matches and the payload matches `T:<number>,H:<number>`.
-
-The start beep must be acoustically distinguishable from background noise. Place the phone close to the buzzer; the active-mode live diagnostics show microphone RMS and the current sound/silence decision.
-
-## Electrical notes
-
-- Passive mode: passive piezo + to Arduino D9, − to GND.
-- Active mode: the TMB12A12 is rated 12 V, with an operating range of 8–15 V and current up to 30 mA. Do not power it from an Uno GPIO or 5 V pin. Switch it with a BC547, use a 1 kΩ base resistor, a separate regulated 12 V supply and a 1N4007 flyback diode. Connect the supply negative to Arduino GND. Keep +12 V away from Arduino 5 V.
-- DHT22: VCC to 5 V, GND to GND, DATA to D2. A bare 4-pin sensor needs a 4.7 kΩ–10 kΩ DATA-to-5 V pull-up; many 3-pin modules already include it.
+This FSK circuit does not call for the previously documented BC547, 12 V supply, flyback diode or active-buzzer pulse-width mode. Those instructions were based on an unverified buzzer identification and have been removed.
 
 Install **DHT sensor library by Adafruit** in Arduino Library Manager.
