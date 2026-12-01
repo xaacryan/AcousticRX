@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var temperatureText: TextView
     private lateinit var humidityText: TextView
     private lateinit var signalText: TextView
+    private lateinit var diagnosticsText: TextView
     private lateinit var packetText: TextView
     private lateinit var logText: TextView
     private lateinit var startButton: Button
@@ -117,6 +118,9 @@ class MainActivity : Activity() {
 
         signalText = section("Signal", "Waiting for audio")
         content.addView(signalText, matchWrap())
+
+        diagnosticsText = section("Live diagnostics", "Tone: waiting\nBits: none\nASCII: none\nTiming: waiting")
+        content.addView(diagnosticsText, matchWrap())
 
         packetText = section("Last decoded packet", "No packet received yet")
         content.addView(packetText, matchWrap())
@@ -381,10 +385,12 @@ class MainActivity : Activity() {
                         val event = decoder.accept(centerMs, result.tone, result.level)
                         frames++
 
-                        if (frames % 8 == 0) {
+                        if (frames % 4 == 0) {
+                            val diagnostic = decoder.diagnosticSnapshot(result.tone, result.level)
                             mainHandler.post {
                                 if (listening) {
                                     signalText.text = "Signal\nInput level " + result.level + " · " + result.tone.label
+                                    diagnosticsText.text = "Live diagnostics\n" + diagnostic
                                 }
                             }
                         }
@@ -524,9 +530,32 @@ class MainActivity : Activity() {
         private var currentByte = 0
         private var bitsInByte = 0
         private val message = StringBuilder()
+        private val receivedBits = StringBuilder()
+        private val timingErrors = ArrayList<Double>()
         private var startEvent = false
 
-        fun reset() {
+        fun diagnosticSnapshot(tone: Tone, level: Int): String {
+            val bits = receivedBits.toString()
+            val ascii = StringBuilder()
+            var index = 0
+            while (index + 8 <= bits.length) {
+                val byteValue = bits.substring(index, index + 8).toInt(2)
+                ascii.append(if (byteValue in 32..126) byteValue.toChar() else '.')
+                index += 8
+            }
+            val timing = if (timingErrors.isEmpty()) {
+                "no bits sampled yet"
+            } else {
+                timingErrors.takeLast(8).joinToString(", ") { String.format(Locale.US, "%+.1f", it) + " ms" }
+            }
+            return "Tone: " + tone.label + " | RMS " + level +
+                "\nDecoder: " + state.name + " | accepted bits: " + bits.length +
+                "\nBits: " + if (bits.isEmpty()) "none" else bits.takeLast(160) +
+                "\nASCII: " + if (ascii.isEmpty()) "none" else ascii.toString() +
+                "\nBit timing error (last 8): " + timing
+        }
+
+        fun reset(clearDiagnostics: Boolean = true) {
             state = State.WAIT_START
             firstStartMs = 0.0
             startFrames = 0
@@ -535,6 +564,10 @@ class MainActivity : Activity() {
             currentByte = 0
             bitsInByte = 0
             message.setLength(0)
+            if (clearDiagnostics) {
+                receivedBits.setLength(0)
+                timingErrors.clear()
+            }
             startEvent = false
         }
 
@@ -547,7 +580,11 @@ class MainActivity : Activity() {
         fun accept(timeMs: Double, tone: Tone, level: Int): Packet? {
             if (state == State.WAIT_START) {
                 if (tone == Tone.START) {
-                    if (startFrames == 0) firstStartMs = timeMs - 10.67
+                    if (startFrames == 0) {
+                        firstStartMs = timeMs - 10.67
+                        receivedBits.setLength(0)
+                        timingErrors.clear()
+                    }
                     startFrames++
                     if (startFrames >= 3) {
                         state = State.DECODE
@@ -570,13 +607,13 @@ class MainActivity : Activity() {
                 // A missed bit slot or the long end-of-packet silence.
                 // Try parsing what we have before resetting.
                 val packet = parse(message.toString())
-                reset()
+                reset(clearDiagnostics = false)
                 return packet
             }
 
             when (tone) {
-                Tone.ZERO -> appendBit(0)
-                Tone.ONE -> appendBit(1)
+                Tone.ZERO -> appendBit(0, timeMs - targetCenter)
+                Tone.ONE -> appendBit(1, timeMs - targetCenter)
                 // Do not treat a quiet/unclear frame inside the sampling
                 // window as packet end. The 5 ms inter-bit gap can cause it.
                 Tone.START, Tone.NONE -> Unit
@@ -584,7 +621,9 @@ class MainActivity : Activity() {
             return null
         }
 
-        private fun appendBit(bit: Int) {
+        private fun appendBit(bit: Int, timingErrorMs: Double) {
+            receivedBits.append(bit)
+            timingErrors.add(timingErrorMs)
             currentByte = (currentByte shl 1) or bit
             bitsInByte++
             bitIndex++
