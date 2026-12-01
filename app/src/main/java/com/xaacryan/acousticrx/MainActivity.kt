@@ -53,6 +53,11 @@ class MainActivity : Activity() {
     private lateinit var modeInfoText: TextView
     private lateinit var copyCodeButton: Button
     private lateinit var modeMenuButton: Button
+    private lateinit var calibrateButton: Button
+    private lateinit var logTitle: TextView
+    @Volatile private var singleShot = false
+    @Volatile private var calibrating = false
+    @Volatile private var calibratedRms = 0
     private enum class Mode { PASSIVE, ACTIVE }
     @Volatile private var selectedMode = Mode.PASSIVE
 
@@ -100,6 +105,11 @@ class MainActivity : Activity() {
           Serial.begin(9600);
           pinMode(BUZZER, OUTPUT);
           dht.begin();
+          // AcousticRX reference tone: tap Calibrate in the app, then reset the Arduino.
+          tone(BUZZER, 2000);
+          delay(700);
+          noTone(BUZZER);
+          delay(300);
         }
 
         void loop() {
@@ -169,6 +179,11 @@ class MainActivity : Activity() {
           Serial.begin(9600);
           pinMode(BUZZER, OUTPUT);
           dht.begin();
+          // AcousticRX reference tone: tap Calibrate in the app, then reset the Arduino.
+          tone(BUZZER, 2000);
+          delay(700);
+          noTone(BUZZER);
+          delay(300);
         }
 
         void loop() {
@@ -248,11 +263,13 @@ class MainActivity : Activity() {
 
         modeInfoText = section("PASSIVE MODE · WIRING & SETUP", "")
         content.addView(modeInfoText, matchWrap())
+        modeInfoText.visibility = android.view.View.GONE
         copyCodeButton = Button(this).apply {
             text = "COPY PASSIVE ARDUINO CODE"
             setOnClickListener { copyArduinoCode() }
         }
         content.addView(copyCodeButton, matchWrap())
+        copyCodeButton.visibility = android.view.View.GONE
 
         statusText = TextView(this).apply {
             textSize = 14f
@@ -283,15 +300,18 @@ class MainActivity : Activity() {
 
         diagnosticsText = section("Live diagnostics", "Tone: waiting\nBits: none\nASCII: none\nTiming: waiting")
         content.addView(diagnosticsText, matchWrap())
+        diagnosticsText.visibility = android.view.View.GONE
 
         timelineText = section("Tone timeline", "Start listening to capture the tone timeline.")
         content.addView(timelineText, matchWrap())
+        timelineText.visibility = android.view.View.GONE
 
         copyTimelineButton = Button(this).apply {
             text = "COPY TONE TIMELINE"
             setOnClickListener { copyToneTimeline() }
         }
         content.addView(copyTimelineButton, matchWrap())
+        copyTimelineButton.visibility = android.view.View.GONE
 
         packetText = section("Last decoded packet", "No packet received yet")
         content.addView(packetText, matchWrap())
@@ -300,26 +320,32 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(16), 0, dp(8))
         }
+        calibrateButton = Button(this).apply {
+            text = "CALIBRATE BUZZER"
+            setOnClickListener { requestAndCalibrate() }
+        }
         startButton = Button(this).apply {
-            text = "START LISTENING"
+            text = "RECEIVE ONCE"
             setTextColor(Color.WHITE)
             setBackground(rounded(Color.rgb(22, 163, 74), 12))
-            setOnClickListener { requestAndStart() }
+            setOnClickListener { requestAndReceiveOnce() }
         }
         stopButton = Button(this).apply {
             text = "STOP"
             isEnabled = false
             setOnClickListener { stopListening() }
         }
-        controls.addView(startButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+        controls.addView(calibrateButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
             marginEnd = dp(6)
         })
-        controls.addView(stopButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+        controls.addView(startButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
             marginStart = dp(6)
         })
         content.addView(controls)
+        stopButton.visibility = android.view.View.GONE
+        content.addView(stopButton, matchWrap())
 
-        val logTitle = TextView(this).apply {
+        logTitle = TextView(this).apply {
             text = "RECEIVER LOG"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
@@ -327,6 +353,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(16), 0, dp(8))
         }
         content.addView(logTitle)
+        logTitle.visibility = android.view.View.GONE
 
         logText = TextView(this).apply {
             text = "AcousticRX initialized.\nProtocol: 3 kHz start, 1/2 kHz FSK, 50 ms tones + 5 ms gaps."
@@ -337,6 +364,7 @@ class MainActivity : Activity() {
             background = rounded(panel, 12)
         }
         content.addView(logText, matchWrap())
+        logText.visibility = android.view.View.GONE
 
         val footer = TextView(this).apply {
             text = "Keep this screen open while receiving. No internet or Bluetooth is used."
@@ -414,12 +442,41 @@ class MainActivity : Activity() {
 
     private fun showModeMenu() {
         val menu = PopupMenu(this, modeMenuButton)
-        menu.menu.add("Passive · frequency tones")
-        menu.menu.add("Active · Morse-style pulses")
+        menu.menu.add("Receiver mode: Passive FSK")
+        menu.menu.add("Receiver mode: Active OOK")
+        menu.menu.add("Show / hide setup and Arduino code")
+        menu.menu.add("Show / hide diagnostics and tone timeline")
+        menu.menu.add("Show / hide receiver log")
+        menu.menu.add("Continuous listening (advanced)")
+        menu.menu.add("Copy Arduino sketch")
         menu.setOnMenuItemClickListener {
             when (it.title.toString()) {
-                "Passive · frequency tones" -> applyMode(Mode.PASSIVE)
-                "Active · Morse-style pulses" -> applyMode(Mode.ACTIVE)
+                "Receiver mode: Passive FSK" -> applyMode(Mode.PASSIVE)
+                "Receiver mode: Active OOK" -> applyMode(Mode.ACTIVE)
+                "Show / hide setup and Arduino code" -> {
+                    val show = modeInfoText.visibility != android.view.View.VISIBLE
+                    modeInfoText.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                    copyCodeButton.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                }
+                "Show / hide diagnostics and tone timeline" -> {
+                    val show = diagnosticsText.visibility != android.view.View.VISIBLE
+                    val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                    diagnosticsText.visibility = v
+                    timelineText.visibility = v
+                    copyTimelineButton.visibility = v
+                }
+                "Show / hide receiver log" -> {
+                    val show = logText.visibility != android.view.View.VISIBLE
+                    val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                    logTitle.visibility = v
+                    logText.visibility = v
+                }
+                "Continuous listening (advanced)" -> {
+                    singleShot = false
+                    calibrating = false
+                    requestAndStart()
+                }
+                "Copy Arduino sketch" -> copyArduinoCode()
             }
             true
         }
@@ -452,6 +509,7 @@ class MainActivity : Activity() {
             copyCodeButton.text = "COPY PASSIVE FSK ARDUINO CODE"
             diagnosticsText.text = "Live diagnostics\nMode: passive FSK\nTone: waiting\nBits: none\nASCII: none"
             setStatus("Passive frequency-tone mode selected.")
+        startButton.text = "RECEIVE ONCE"
         } else {
             modeInfoText.text = """ACTIVE MODE · MORSE-STYLE ON/OFF PULSES
 
@@ -471,6 +529,7 @@ class MainActivity : Activity() {
             copyCodeButton.text = "COPY ACTIVE PULSE ARDUINO CODE"
             diagnosticsText.text = "Live diagnostics\nMode: active pulse decoding\nWaiting for 800 ms start tone"
             setStatus("Active pulse mode selected.")
+        startButton.text = "RECEIVE ONCE"
         }
         appendLog(if (mode == Mode.PASSIVE) "Switched to passive FSK mode." else "Switched to active pulse mode.")
     }
@@ -534,6 +593,24 @@ class MainActivity : Activity() {
     }
 
     private fun requestAndStart() {
+        singleShot = false
+        calibrating = false
+        requestMicrophoneAndStart()
+    }
+
+    private fun requestAndReceiveOnce() {
+        singleShot = true
+        calibrating = false
+        requestMicrophoneAndStart()
+    }
+
+    private fun requestAndCalibrate() {
+        singleShot = false
+        calibrating = true
+        requestMicrophoneAndStart()
+    }
+
+    private fun requestMicrophoneAndStart() {
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -599,9 +676,15 @@ class MainActivity : Activity() {
             activeAudio.startRecording()
             listening = true
             startButton.isEnabled = false
+            calibrateButton.isEnabled = false
             stopButton.isEnabled = true
-            setStatus("Listening. Start the Arduino transmitter.")
-            appendLog("Microphone opened at 48 kHz.")
+            stopButton.visibility = android.view.View.VISIBLE
+            setStatus(when {
+                calibrating -> "Waiting for the 2 kHz reference tone. Reset the Arduino now."
+                singleShot -> "Listening for one valid packet…"
+                else -> "Continuous listening. Start the Arduino transmitter."
+            })
+            appendLog(if (calibrating) "Buzzer calibration started." else if (singleShot) "One-shot reception started." else "Continuous listening started.")
 
             audioThread = Thread({ captureLoop(activeAudio) }, "AcousticRX-Audio").apply {
                 isDaemon = true
@@ -654,6 +737,8 @@ class MainActivity : Activity() {
         var ringPosition = 0
         var samplesSeen = 0L
         var frames = 0
+        var calibrationHits = 0
+        var calibrationLevelSum = 0L
 
         try {
             while (listening) {
@@ -673,6 +758,39 @@ class MainActivity : Activity() {
                         }
                         val result = classify(ordered)
                         val centerMs = (samplesSeen - windowSize / 2) * 1000.0 / sampleRate
+                        if (calibrating) {
+                            if (result.tone == Tone.ONE && result.strength2k >= 0.16 && result.level >= 35) {
+                                calibrationHits++
+                                calibrationLevelSum += result.level
+                            } else {
+                                calibrationHits = 0
+                                calibrationLevelSum = 0L
+                            }
+                            if (calibrationHits >= 12) {
+                                val measured = (calibrationLevelSum / calibrationHits).toInt()
+                                calibratedRms = measured
+                                getSharedPreferences("acousticrx", MODE_PRIVATE).edit()
+                                    .putInt("calibrated_buzzer_rms", measured)
+                                    .putBoolean("buzzer_calibrated", true).apply()
+                                calibrating = false
+                                listening = false
+                                mainHandler.post {
+                                    setStatus("Buzzer calibrated. Reference level: $measured RMS.")
+                                    appendLog("Buzzer calibration saved; reference RMS=$measured.")
+                                    calibrateButton.isEnabled = true
+                                    startButton.isEnabled = true
+                                }
+                                break
+                            }
+                            if (frames % 4 == 0) mainHandler.post {
+                                if (listening && calibrating) {
+                                    signalText.text = "Signal\nCalibration input RMS ${result.level}"
+                                    diagnosticsText.text = "Calibration\nListening for a sustained 2 kHz reference tone."
+                                }
+                            }
+                            frames++
+                            continue
+                        }
                         val activeMode = selectedMode == Mode.ACTIVE
                         val event = if (activeMode) activeDecoder.accept(centerMs, result.level)
                             else decoder.accept(centerMs, result.tone, result.level)
@@ -715,6 +833,8 @@ class MainActivity : Activity() {
                         }
 
                         if (event != null) {
+                            val stopAfterPacket = singleShot
+                            if (stopAfterPacket) listening = false
                             mainHandler.post {
                                 packetText.text = "Last decoded packet\n" + event.raw
                                 if (event.temperature != null && event.humidity != null) {
@@ -726,8 +846,13 @@ class MainActivity : Activity() {
                                     setStatus("Packet received, but its text did not match the expected format.")
                                     appendLog("Unparsed packet: " + event.raw)
                                 }
+                                if (stopAfterPacket) {
+                                    setStatus("One-shot reception complete. Microphone stopped.")
+                                    appendLog("One-shot receiver stopped after one packet.")
+                                }
                             }
                         }
+                        if (singleShot && event != null) break
 
                     }
                 }
@@ -746,7 +871,9 @@ class MainActivity : Activity() {
             listening = false
             mainHandler.post {
                 startButton.isEnabled = true
+                calibrateButton.isEnabled = true
                 stopButton.isEnabled = false
+                stopButton.visibility = android.view.View.GONE
                 if (statusText.text.toString().startsWith("Listening")) {
                     setStatus("Stopped.")
                 }
@@ -760,7 +887,9 @@ class MainActivity : Activity() {
         setStatus("Stopping microphone…")
         try { recorder?.stop() } catch (_: Exception) {}
         startButton.isEnabled = true
+        calibrateButton.isEnabled = true
         stopButton.isEnabled = false
+        stopButton.visibility = android.view.View.GONE
     }
 
     override fun onDestroy() {
