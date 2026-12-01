@@ -93,7 +93,7 @@ class MainActivity : Activity() {
     val row=LinearLayout(this).apply{orientation=0}
     row.addView(reading("TEMPERATURE",temperature,"°C"),LinearLayout.LayoutParams(0,dp(120),1f).apply{marginEnd=dp(6)})
     row.addView(reading("HUMIDITY",humidity,"%"),LinearLayout.LayoutParams(0,dp(120),1f).apply{marginStart=dp(6)})
-    content.addView(row,params());card(signal,14f,Color.WHITE,"SIGNAL");card(packet,14f,Color.WHITE,"LATEST DECODED PACKET")
+    content.addView(row,params());signalText=card(signal,14f,Color.WHITE,"SIGNAL");packetText=card(packet,14f,Color.WHITE,"LATEST DECODED PACKET")
     txt(if(listening)"Microphone active until Stop Listening." else "Microphone stopped. Start from the home screen.",13f,muted)}
    Page.LOGS->{txt("RECEIVER LOGS",12f,accent,true);txt("Stored locally on this phone",24f,Color.WHITE,true)
     logText=card(loadLogs(),12f,Color.rgb(218,226,238));logText.typeface=Typeface.MONOSPACE
