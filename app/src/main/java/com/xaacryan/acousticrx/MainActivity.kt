@@ -507,8 +507,11 @@ class MainActivity : Activity() {
                 |3 kHz start (200 ms), then 100 ms silence. 1 kHz = 0; 2 kHz = 1.
                 |Each data tone is 50 ms followed by 5 ms silence. ASCII bytes are MSB-first.
                 |
+                |CALIBRATION
+                |Tap CALIBRATE BUZZER, then reset the Arduino. It plays a 2 kHz reference tone at startup.
+                |
                 |RECEIVE
-                |Tap START LISTENING, then run the passive FSK sketch. Live feed shows frequency strengths, detected tones, bits, ASCII, timing and tone timeline.
+                |Tap RECEIVE ONCE. The app stops after one valid packet; the Arduino sketch repeats every 5 seconds.
             """.trimMargin()
             copyCodeButton.text = "COPY PASSIVE FSK ARDUINO CODE"
             diagnosticsText.text = "Live diagnostics\nMode: passive FSK\nTone: waiting\nBits: none\nASCII: none"
@@ -527,8 +530,11 @@ class MainActivity : Activity() {
                 |Each bit is a 200 ms slot: 0 = 50 ms tone + 150 ms silence; 1 = 150 ms tone + 50 ms silence.
                 |Frame: length byte + ASCII payload + CRC-8. Bits are MSB-first.
                 |
+                |CALIBRATION
+                |Tap CALIBRATE BUZZER, then reset the Arduino. It plays a 2 kHz reference tone at startup.
+                |
                 |RECEIVE
-                |Tap START LISTENING, then run the active pulse sketch. Live feed shows RMS, adaptive sound threshold, ON/OFF decisions, sampled bits, frame progress and CRC result.
+                |Tap RECEIVE ONCE. The app stops after one CRC-valid packet; the Arduino sketch repeats every 5 seconds.
             """.trimMargin()
             copyCodeButton.text = "COPY ACTIVE PULSE ARDUINO CODE"
             diagnosticsText.text = "Live diagnostics\nMode: active pulse decoding\nWaiting for 800 ms start tone"
