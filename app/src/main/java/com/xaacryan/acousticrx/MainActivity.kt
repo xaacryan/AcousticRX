@@ -478,7 +478,7 @@ class MainActivity : Activity() {
         val m3000 = goertzelMagnitude(samples, 3000.0, mean)
         val best = max(m1000, max(m2000, m3000))
 
-        if (best < 65.0 || best / rms < 0.38) {
+        if (best < 65.0 || best / rms < 0.20) {
             return ToneResult(Tone.NONE, rms.toInt())
         }
 
