@@ -1,93 +1,74 @@
 # AcousticRX
 
-Native, offline Android receiver for the Arduino Uno R3 + DHT22 acoustic telemetry project.
+Native offline Android receiver for Arduino Uno R3 + DHT22 acoustic telemetry. The three-dot menu provides two independent receiver/transmitter modes.
 
-## The tested protocol: passive frequency-shift keying (FSK)
+## Mode 1: Passive frequency-tone FSK
 
-AcousticRX uses the original Arduino `tone()` transmitter that was physically tested with the project buzzer:
+This is the original mode already tested with the project buzzer using Arduino `tone()`.
 
 | Signal | Duration | Meaning |
 |---|---:|---|
-| 3000 Hz | 200 ms | Packet start marker |
-| Silence | 100 ms | Start/data separator |
+| 3000 Hz | 200 ms | Start marker |
+| Silence | 100 ms | Separator |
 | 1000 Hz | 50 ms | Bit 0 |
 | 2000 Hz | 50 ms | Bit 1 |
 | Silence | 5 ms | Between bits |
-| Silence | at least 5 seconds | Between repeated packets |
 
-Bytes are ASCII and transmitted most-significant bit first. Example payload: `T:25.0,H:74.6`.
+ASCII payload, most-significant bit first. Example: `T:25.0,H:74.6`.
 
-The receiver captures mono PCM at 48 kHz. Its analysis window is 960 samples (20 ms), which contains an integer number of cycles at 1, 2 and 3 kHz. It advances by 240 samples (5 ms) to improve timing resolution. It uses Goertzel frequency detection and disables available microphone AGC, noise suppression and echo cancellation effects.
+## Mode 2: Active Morse-style pulse-width OOK
+
+This is a separate alternative mode. It uses the same buzzer and same direct Arduino output/GND wiring that was tested with `tone()`; it does not assume a particular buzzer model and does not add a BC547 or external supply.
+
+| Signal | Duration | Meaning |
+|---|---:|---|
+| 2000 Hz | 800 ms | Start marker |
+| Silence | 400 ms | Separator |
+| 2000 Hz ON | 50 ms in a 200 ms slot | Bit 0 |
+| 2000 Hz ON | 150 ms in a 200 ms slot | Bit 1 |
+
+The active frame is one length byte, the ASCII payload, then CRC-8 (polynomial 0x07, initial value 0). Bits are MSB-first. The receiver makes an adaptive RMS ON/OFF decision and samples each bit at the 100 ms point in its slot.
 
 ## Wiring
 
-- Keep the buzzer connected directly to the same Arduino output pin and GND arrangement that was already tested successfully with `tone()`. The supplied sketch uses D9.
-- DHT22 VCC → Arduino 5V; GND → Arduino GND; DATA → D2.
-- A bare 4-pin DHT22 needs a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules already include one.
+- Buzzer: retain the same direct Arduino output pin and GND connection already tested. Both sketches use D9.
+- DHT22: VCC → Arduino 5V; GND → Arduino GND; DATA → D2.
+- A bare 4-pin DHT22 needs a 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include it.
 
-No BC547, external 12 V supply, flyback diode, or pulse-width/Morse transmitter is required for this tested FSK setup.
+Do not add a transistor, external supply, or diode based only on the old mistaken buzzer identification. The current sketches use the existing direct `tone()` connection.
 
-## Arduino sketch
+## App use
 
-Install **DHT sensor library by Adafruit** from Arduino Library Manager. In AcousticRX, tap **COPY ARDUINO CODE** and paste the sketch into the Arduino IDE. The sketch reads the DHT22 and sends the temperature/humidity string using the timing above.
+1. Open AcousticRX and grant microphone permission.
+2. Use the three-dot menu beside the title to select **Passive · frequency tones** or **Active · Morse-style pulses**.
+3. Read the mode-specific wiring/protocol instructions shown in the app.
+4. Tap the matching **COPY … ARDUINO CODE** button and paste the sketch into Arduino IDE.
+5. Tap **START LISTENING** in the app, then run the copied Arduino sketch.
+6. Keep the phone near the buzzer and AcousticRX in the foreground.
 
-## Receive
+Passive mode displays per-frequency Goertzel strength, detected tones, bits, ASCII, timing and tone timeline. Active mode displays RMS, adaptive threshold, ON/OFF decisions, sampled bits, frame progress and CRC-validated packet status.
 
-1. Install and open AcousticRX.
-2. Grant microphone permission.
-3. Put the phone near the buzzer (start around 10–20 cm).
-4. Tap **START LISTENING**.
-5. Start the Arduino sketch.
-6. Watch the live tone classification, sampled bits, ASCII, timing, tone timeline and decoded T/RH values.
+Install **DHT sensor library by Adafruit** from Arduino Library Manager.
 
-Keep AcousticRX in the foreground during reception. No internet, Wi-Fi or Bluetooth is used.
+## Receiver implementation
 
-## Build in Termux
+- Mono 48 kHz, 16-bit PCM capture.
+- 960-sample (20 ms) analysis window: exactly 20, 40 and 60 cycles at 1, 2 and 3 kHz.
+- 240-sample (5 ms) hop.
+- Goertzel detection at 1, 2 and 3 kHz for FSK mode.
+- Available Android AGC, noise suppression and echo cancellation are disabled where possible.
+- Active mode uses adaptive RMS thresholding and pulse-width sampling.
 
-Android builds on Termux need a JDK, Gradle, Android SDK platform/build-tools, and a Termux-native ARM64 AAPT2. Google's SDK downloads can contain x86_64 tools that do not execute directly on Android ARM64.
+## Build
 
-A setup project for Termux is available at:
-https://github.com/abhishek-raj/termux-android-dev
+GitHub Actions builds the debug APK on pushes to `main`. Download the `AcousticRX-debug` artifact from the successful workflow run.
 
-Review its installer before executing it. In Termux:
+## Limitations
 
-    pkg update
-    pkg install -y git
-    mkdir -p ~/p
-    git clone https://github.com/abhishek-raj/termux-android-dev.git ~/p/termux-android-dev
-    cd ~/p/termux-android-dev
-    sed -n '1,260p' install.sh
-    bash install.sh
-    source ~/.bashrc
-
-This setup is expected to configure OpenJDK, Gradle, Android SDK platform/build-tools and ARM64 build utilities. It needs several gigabytes of free storage.
-
-Clone AcousticRX:
-
-    cd ~
-    git clone https://github.com/xaacryan/AcousticRX.git
-    cd AcousticRX
-    printf 'sdk.dir=%s/android-sdk\n' "$HOME" > local.properties
-
-Use Gradle 8.10.2 with Android Gradle Plugin 8.7.3:
-
-    pkg install -y curl unzip
-    curl -L https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o "$TMPDIR/gradle-8.10.2-bin.zip"
-    unzip -q "$TMPDIR/gradle-8.10.2-bin.zip" -d "$HOME"
-    "$HOME/gradle-8.10.2/bin/gradle" --no-daemon assembleDebug
-
-APK output:
-
-    app/build/outputs/apk/debug/app-debug.apk
-
-Open the APK from the file manager to install it. If Gradle says the SDK is not configured, check `local.properties`. If AAPT2 fails with an executable-format or linker error, the Termux SDK setup has not configured native ARM64 AAPT2 correctly.
-
-## Known limitations
-
-- The current protocol has no length field or checksum. A noisy reception can corrupt a character or cause a packet to be missed.
-- The receiver is timed for the 200 ms start + 100 ms separator + 50 ms tone + 5 ms gap protocol. Keep the Arduino sketch and receiver timing in sync.
-- Android microphone gain and frequency response vary by device and environment. Keep the phone close to the buzzer and inspect the live RMS/tone timeline when testing.
+- Passive FSK currently has no length field or checksum.
+- Active OOK includes length and CRC-8, but depends on microphone level and ambient-noise separation.
+- Actual acoustic range and reliability depend on phone microphone response, buzzer loudness, distance and room noise.
 
 ## Version
 
-0.3.0 — restores the tested passive FSK path, removes the unsupported active-buzzer mode and improves tone analysis timing.
+0.4.0 — restores the requested three-dot mode menu and keeps both independent receiver modes.
