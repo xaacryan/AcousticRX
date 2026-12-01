@@ -550,8 +550,8 @@ class MainActivity : Activity() {
             }
             return "Tone: " + tone.label + " | RMS " + level +
                 "\nDecoder: " + state.name + " | accepted bits: " + bits.length +
-                "\nBits: " + if (bits.isEmpty()) "none" else bits.takeLast(160) +
-                "\nASCII: " + if (ascii.isEmpty()) "none" else ascii.toString() +
+                "\nBits: " + (if (bits.isEmpty()) "none" else bits.takeLast(160)) +
+                "\nASCII: " + (if (ascii.isEmpty()) "none" else ascii.toString()) +
                 "\nBit timing error (last 8): " + timing
         }
 
