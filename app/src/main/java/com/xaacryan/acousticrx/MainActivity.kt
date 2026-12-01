@@ -216,8 +216,12 @@ class MainActivity : Activity() {
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        calibratedRms = getSharedPreferences("acousticrx", MODE_PRIVATE)
+            .getInt("calibrated_buzzer_rms", 0)
+        activeDecoder.setCalibration(calibratedRms, getSharedPreferences("acousticrx", MODE_PRIVATE)
+            .getFloat("calibrated_strength_2k", 0f).toDouble())
         buildUi()
-        setStatus("Ready. Place the phone near the Arduino buzzer.")
+        setStatus(if (calibratedRms > 0) "Buzzer calibrated. Ready to receive." else "Ready. Calibrate the Arduino buzzer first.")
     }
 
     private fun buildUi() {
@@ -739,6 +743,7 @@ class MainActivity : Activity() {
         var frames = 0
         var calibrationHits = 0
         var calibrationLevelSum = 0L
+        var calibrationStrengthSum = 0.0
 
         try {
             while (listening) {
@@ -762,15 +767,20 @@ class MainActivity : Activity() {
                             if (result.tone == Tone.ONE && result.strength2k >= 0.16 && result.level >= 35) {
                                 calibrationHits++
                                 calibrationLevelSum += result.level
+                                calibrationStrengthSum += result.strength2k
                             } else {
                                 calibrationHits = 0
                                 calibrationLevelSum = 0L
+                                calibrationStrengthSum = 0.0
                             }
                             if (calibrationHits >= 12) {
                                 val measured = (calibrationLevelSum / calibrationHits).toInt()
+                                val measuredStrength = calibrationStrengthSum / calibrationHits
                                 calibratedRms = measured
+                                activeDecoder.setCalibration(measured, measuredStrength)
                                 getSharedPreferences("acousticrx", MODE_PRIVATE).edit()
                                     .putInt("calibrated_buzzer_rms", measured)
+                                    .putFloat("calibrated_strength_2k", measuredStrength.toFloat())
                                     .putBoolean("buzzer_calibrated", true).apply()
                                 calibrating = false
                                 listening = false
@@ -792,7 +802,7 @@ class MainActivity : Activity() {
                             continue
                         }
                         val activeMode = selectedMode == Mode.ACTIVE
-                        val event = if (activeMode) activeDecoder.accept(centerMs, result.level)
+                        val event = if (activeMode) activeDecoder.accept(centerMs, result.level, result.strength2k)
                             else decoder.accept(centerMs, result.tone, result.level)
                         frames++
 
@@ -967,6 +977,8 @@ class MainActivity : Activity() {
         private enum class State { WAIT_START, READ_BITS }
         private var state = State.WAIT_START
         private var noiseFloor = 35.0
+        private var calibratedLevel = 0.0
+        private var calibratedStrength = 0.0
         private var firstLoudMs: Double? = null
         private var dataStartMs = 0.0
         private var nextBit = 0
@@ -998,6 +1010,11 @@ class MainActivity : Activity() {
             lastLoud = false
         }
 
+        fun setCalibration(level: Int, strength: Double) {
+            calibratedLevel = level.toDouble()
+            calibratedStrength = strength
+        }
+
         fun takeStartEvent(): Boolean {
             val value = startEvent
             startEvent = false
@@ -1005,7 +1022,7 @@ class MainActivity : Activity() {
         }
 
         fun diagnosticSnapshot(level: Int): String {
-            val threshold = max(90.0, noiseFloor * 2.5)
+            val threshold = max(max(90.0, noiseFloor * 2.5), calibratedLevel * 0.20)
             val decision = if (lastLoud) "BUZZER ON" else "silence / OFF"
             val frame = if (expectedBytes > 0) "${bytes.size}/$expectedBytes" else "length pending"
             return "Mode: OOK pulse-width | RMS $level" +
@@ -1016,9 +1033,10 @@ class MainActivity : Activity() {
                 "\nCRC-8: checked when complete"
         }
 
-        fun accept(timeMs: Double, level: Int): AcousticDecoder.Packet? {
-            val threshold = max(90.0, noiseFloor * 2.5)
-            val loud = level >= threshold
+        fun accept(timeMs: Double, level: Int, strength2k: Double): AcousticDecoder.Packet? {
+            val threshold = max(max(90.0, noiseFloor * 2.5), calibratedLevel * 0.20)
+            val toneThreshold = max(0.16, calibratedStrength * 0.50)
+            val loud = level >= threshold && strength2k >= toneThreshold
             lastLoud = loud
             if (state == State.WAIT_START) {
                 if (!loud) {
