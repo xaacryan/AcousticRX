@@ -22,7 +22,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
@@ -585,7 +584,7 @@ class MainActivity : Activity() {
                         }
 
                         if (frames % 4 == 0) {
-                            val diagnostic = decoder.diagnosticSnapshot(result.tone, result.level)
+                            val diagnostic = decoder.diagnosticSnapshot(result)
                             mainHandler.post {
                                 if (listening) {
                                     signalText.text = "Signal\nInput level " + result.level + " · " + result.tone.label
@@ -656,7 +655,13 @@ class MainActivity : Activity() {
         NONE("silence / unclear")
     }
 
-    private data class ToneResult(val tone: Tone, val level: Int)
+    private data class ToneResult(
+        val tone: Tone,
+        val level: Int,
+        val strength1k: Double,
+        val strength2k: Double,
+        val strength3k: Double
+    )
 
     private fun classify(samples: ShortArray): ToneResult {
         var mean = 0.0
@@ -669,15 +674,18 @@ class MainActivity : Activity() {
             squareSum += centered * centered
         }
         val rms = sqrt(squareSum / samples.size)
-        if (rms < 35.0) return ToneResult(Tone.NONE, rms.toInt())
+        if (rms < 35.0) return ToneResult(Tone.NONE, rms.toInt(), 0.0, 0.0, 0.0)
 
         val m1000 = goertzelMagnitude(samples, 1000.0, mean)
         val m2000 = goertzelMagnitude(samples, 2000.0, mean)
         val m3000 = goertzelMagnitude(samples, 3000.0, mean)
         val best = max(m1000, max(m2000, m3000))
 
-        if (best / rms < 0.16) {
-            return ToneResult(Tone.NONE, rms.toInt())
+        val strength1k = m1000 / rms
+        val strength2k = m2000 / rms
+        val strength3k = m3000 / rms
+        if (max(strength1k, max(strength2k, strength3k)) < 0.16) {
+            return ToneResult(Tone.NONE, rms.toInt(), strength1k, strength2k, strength3k)
         }
 
         val tone = when {
@@ -685,7 +693,7 @@ class MainActivity : Activity() {
             best == m2000 -> Tone.ONE
             else -> Tone.ZERO
         }
-        return ToneResult(tone, rms.toInt())
+        return ToneResult(tone, rms.toInt(), strength1k, strength2k, strength3k)
     }
 
     private fun goertzelMagnitude(samples: ShortArray, frequency: Double, mean: Double): Double {
@@ -726,7 +734,9 @@ class MainActivity : Activity() {
         private val timingErrors = ArrayList<Double>()
         private var startEvent = false
 
-        fun diagnosticSnapshot(tone: Tone, level: Int): String {
+        fun diagnosticSnapshot(result: ToneResult): String {
+            val tone = result.tone
+            val level = result.level
             val bits = receivedBits.toString()
             val ascii = StringBuilder()
             var index = 0
@@ -742,6 +752,9 @@ class MainActivity : Activity() {
             }
             return "Tone: " + tone.label + " | RMS " + level +
                 "\nDecoder: " + state.name + " | accepted bits: " + bits.length +
+                "\nGoertzel strength / RMS: 1 kHz " + String.format(Locale.US, "%.2f", result.strength1k) +
+                " | 2 kHz " + String.format(Locale.US, "%.2f", result.strength2k) +
+                " | 3 kHz " + String.format(Locale.US, "%.2f", result.strength3k) +
                 "\nBits: " + (if (bits.isEmpty()) "none" else bits.takeLast(160)) +
                 "\nASCII: " + (if (ascii.isEmpty()) "none" else ascii.toString()) +
                 "\nBit timing error (last 8): " + timing
