@@ -40,16 +40,15 @@ Do not add a transistor, external supply, or diode based only on the old mistake
 ## App use
 
 1. Open AcousticRX and grant microphone permission.
-2. Use the three-dot menu beside the title to select **Passive · frequency tones** or **Active · Morse-style pulses**.
-3. Read the mode-specific wiring/protocol instructions shown in the app.
-4. Tap the matching **COPY … ARDUINO CODE** button and paste the sketch into Arduino IDE.
-5. Tap **START LISTENING** in the app, then run the copied Arduino sketch.
-6. Keep the phone near the buzzer and AcousticRX in the foreground.
+2. Select **Passive FSK** or **Active OOK** from the three-dot menu.
+3. Tap **Calibrate buzzer**, then reset the Arduino. The updated sketch plays a 2 kHz reference tone for 700 ms during startup. AcousticRX measures and saves its RMS level and normalized 2 kHz strength.
+4. Keep the phone in the same position for calibration and reception. Calibration provides a reference level for rejecting weak/background audio; it is not a guarantee against every narrow-band machine noise.
+5. Tap **Receive once**. AcousticRX listens until it decodes one valid packet, then stops microphone capture automatically. The existing Arduino sketch continues its 5-second transmit cycle, so the app waits for the next complete packet if the first one was sent during calibration.
+6. Use the three-dot menu for receiver mode, setup/code, diagnostics, tone timeline, logs, and the advanced continuous-listening option.
 
-Passive mode displays per-frequency Goertzel strength, detected tones, bits, ASCII, timing and tone timeline. Active mode displays RMS, adaptive threshold, ON/OFF decisions, sampled bits, frame progress and CRC-validated packet status.
+The calibration tone is played by the Arduino itself; the phone cannot command the Arduino to sound because there is no return channel in this direct acoustic setup. The app's calibration button opens the microphone and waits for the reference tone, so reset the Arduino after tapping it.
 
-Install **DHT sensor library by Adafruit** from Arduino Library Manager.
-
+Passive mode displays Goertzel strengths, detected tones, bits, ASCII, timing and tone timeline. Active mode displays RMS, calibrated/adaptive threshold, ON/OFF decisions, sampled bits, frame progress and CRC-validated packet status.
 ## Receiver implementation
 
 - Mono 48 kHz, 16-bit PCM capture.
