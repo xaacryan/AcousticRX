@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
@@ -47,6 +48,155 @@ class MainActivity : Activity() {
     private lateinit var logText: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
+    private lateinit var modeMenuButton: Button
+    private lateinit var modeInfoText: TextView
+    private lateinit var copyCodeButton: Button
+
+    private enum class Mode { PASSIVE, ACTIVE }
+    @Volatile private var selectedMode = Mode.PASSIVE
+    private val activeDecoder = ActiveDecoder()
+
+    private val passiveArduinoCode = """
+        #include <DHT.h>
+        #define DHTPIN 2
+        #define DHTTYPE DHT22
+        #define BUZZER 9
+
+        DHT dht(DHTPIN, DHTTYPE);
+
+        #define FREQ_0 1000
+        #define FREQ_1 2000
+        #define FREQ_START 3000
+        #define BIT_DURATION 50
+        #define BIT_GAP 5
+
+        void sendBit(bool bit) {
+          tone(BUZZER, bit ? FREQ_1 : FREQ_0);
+          delay(BIT_DURATION);
+          noTone(BUZZER);
+          delay(BIT_GAP);
+        }
+
+        void sendByte(byte data) {
+          for (int i = 7; i >= 0; i--) {
+            sendBit((data >> i) & 1);
+          }
+        }
+
+        void sendText(const String &message) {
+          tone(BUZZER, FREQ_START);
+          delay(200);
+          noTone(BUZZER);
+          delay(100);
+
+          for (unsigned int i = 0; i < message.length(); i++) {
+            sendByte((byte)message[i]);
+          }
+          noTone(BUZZER);
+        }
+
+        void setup() {
+          Serial.begin(9600);
+          pinMode(BUZZER, OUTPUT);
+          dht.begin();
+        }
+
+        void loop() {
+          float humidity = dht.readHumidity();
+          float temperature = dht.readTemperature();
+
+          if (isnan(humidity) || isnan(temperature)) {
+            delay(2000);
+            return;
+          }
+
+          String message = "T:" + String(temperature, 1) +
+                           ",H:" + String(humidity, 1);
+          Serial.println(message);
+          sendText(message);
+          delay(5000);
+        }
+    """.trimIndent()
+
+    private val activeArduinoCode = """
+        #include <DHT.h>
+        #define DHTPIN 2
+        #define DHTTYPE DHT22
+        #define BUZZER 9
+
+        DHT dht(DHTPIN, DHTTYPE);
+
+        const uint16_t BIT_SLOT_MS = 200;
+        const uint16_t ZERO_PULSE_MS = 50;
+        const uint16_t ONE_PULSE_MS = 150;
+
+        uint8_t crc8(const String &data) {
+          uint8_t crc = 0x00;
+          for (unsigned int i = 0; i < data.length(); i++) {
+            crc ^= (uint8_t)data[i];
+            for (uint8_t b = 0; b < 8; b++) {
+              crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07)
+                                 : (uint8_t)(crc << 1);
+            }
+          }
+          return crc;
+        }
+
+        void sendBit(bool bitValue) {
+          uint16_t pulse = bitValue ? ONE_PULSE_MS : ZERO_PULSE_MS;
+          digitalWrite(BUZZER, HIGH);
+          delay(pulse);
+          digitalWrite(BUZZER, LOW);
+          delay(BIT_SLOT_MS - pulse);
+        }
+
+        void sendByte(uint8_t value) {
+          for (int8_t i = 7; i >= 0; i--) {
+            sendBit((value >> i) & 0x01);
+          }
+        }
+
+        void sendPacket(const String &payload) {
+          uint8_t length = (uint8_t)payload.length();
+
+          // 800 ms ON start marker, then 400 ms silence.
+          digitalWrite(BUZZER, HIGH);
+          delay(800);
+          digitalWrite(BUZZER, LOW);
+          delay(400);
+
+          // Frame: length byte + ASCII payload + CRC-8 byte.
+          sendByte(length);
+          for (uint8_t i = 0; i < length; i++) {
+            sendByte((uint8_t)payload[i]);
+          }
+          sendByte(crc8(payload));
+          digitalWrite(BUZZER, LOW);
+        }
+
+        void setup() {
+          Serial.begin(9600);
+          pinMode(BUZZER, OUTPUT);
+          digitalWrite(BUZZER, LOW);
+          dht.begin();
+        }
+
+        void loop() {
+          float humidity = dht.readHumidity();
+          float temperature = dht.readTemperature();
+
+          if (isnan(humidity) || isnan(temperature)) {
+            delay(2000);
+            return;
+          }
+
+          String payload = "T:" + String(temperature, 1) +
+                           ",H:" + String(humidity, 1);
+          Serial.println(payload);
+          sendPacket(payload);
+          delay(3000);
+        }
+    """.trimIndent()
 
     @Volatile private var listening = false
     @Volatile private var recorder: AudioRecord? = null
@@ -83,13 +233,27 @@ class MainActivity : Activity() {
         }
         scroll.addView(content)
 
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val title = TextView(this).apply {
             text = "AcousticRX"
             textSize = 30f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
         }
-        content.addView(title)
+        header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
+        modeMenuButton = Button(this).apply {
+            text = "⋮"
+            textSize = 24f
+            minWidth = dp(48)
+            setPadding(0, 0, 0, 0)
+            contentDescription = "Choose acoustic transmitter mode"
+            setOnClickListener { showModeMenu() }
+        }
+        header.addView(modeMenuButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        content.addView(header)
 
         val subtitle = TextView(this).apply {
             text = "Offline acoustic sensor receiver"
@@ -98,6 +262,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, dp(18))
         }
         content.addView(subtitle)
+
+        modeInfoText = section("PASSIVE MODE · WIRING & SETUP", "")
+        content.addView(modeInfoText, matchWrap())
+        copyCodeButton = Button(this).apply {
+            text = "COPY PASSIVE ARDUINO CODE"
+            setOnClickListener { copyArduinoCode() }
+        }
+        content.addView(copyCodeButton, matchWrap())
 
         statusText = TextView(this).apply {
             textSize = 14f
@@ -195,6 +367,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
         setContentView(root)
+        applyMode(Mode.PASSIVE, false)
     }
 
     private fun makeReadingCard(label: String, initial: String, unit: String): Pair<android.view.View, TextView> {
@@ -253,6 +426,92 @@ class MainActivity : Activity() {
 
     private fun setStatus(message: String) {
         statusText.text = message
+    }
+
+    private fun showModeMenu() {
+        val menu = PopupMenu(this, modeMenuButton)
+        menu.menu.add("Passive · frequency tones")
+        menu.menu.add("Active · Morse-style pulses")
+        menu.setOnMenuItemClickListener {
+            when (it.title.toString()) {
+                "Passive · frequency tones" -> applyMode(Mode.PASSIVE, true)
+                "Active · Morse-style pulses" -> applyMode(Mode.ACTIVE, true)
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun applyMode(mode: Mode, announce: Boolean) {
+        if (listening) stopListening()
+        selectedMode = mode
+        activeDecoder.reset()
+        decoder.reset()
+        clearToneTimeline()
+
+        if (mode == Mode.PASSIVE) {
+            modeInfoText.text = """PASSIVE MODE · FREQUENCY TONES
+
+                |Use a PASSIVE PIEZO buzzer/transducer (not an active buzzer).
+                |
+                |WIRING — Arduino Uno R3 + DHT22
+                |• DHT22 VCC → 5V; GND → GND; DATA → D2.
+                |• Bare 4-pin DHT22: add 4.7kΩ–10kΩ from DATA to 5V. A 3-pin module usually has this resistor already.
+                |• Passive piezo + → D9; − → GND.
+                |
+                |PROTOCOL
+                |3 kHz start (200 ms), 100 ms gap; 1 kHz = 0, 2 kHz = 1.
+                |Each data tone is 50 ms followed by 5 ms silence. ASCII is sent MSB-first.
+                |
+                |LIVE RECEIVER
+                |Tap START LISTENING, then run the sketch. The app shows detected tones, sampled bits, ASCII, timing, timeline and decoded T/RH values.
+                |Keep the phone near the buzzer and keep AcousticRX in the foreground.
+            """.trimMargin()
+            copyCodeButton.text = "COPY PASSIVE ARDUINO CODE"
+        } else {
+            modeInfoText.text = """ACTIVE MODE · ON/OFF PULSE (MORSE-STYLE)
+
+                |IMPORTANT: Your TMB12A12 is a 12 V active buzzer (8–15 V operating, up to 30 mA). Do NOT power it from Arduino 5V or a GPIO pin.
+                |
+                |WIRING — Arduino Uno R3 + BC547 + 12 V supply
+                |• DHT22 VCC → Arduino 5V; GND → Arduino GND; DATA → D2. Bare sensor needs 4.7kΩ–10kΩ DATA-to-5V pull-up.
+                |• Arduino D9 → 1kΩ resistor → BC547 BASE. Three 330Ω resistors in series (~990Ω) are suitable.
+                |• BC547 EMITTER → common GND (Arduino GND and 12 V supply negative).
+                |• BC547 COLLECTOR → buzzer negative (−).
+                |• Buzzer positive (+) → external +12 V supply.
+                |• 1N4007 across buzzer: cathode/banded end → +12 V; anode → collector/buzzer −.
+                |
+                |BC547 pinout: with the flat face toward you and leads pointing down, common BC547 parts are C-B-E from left to right. Verify your exact transistor's pinout before wiring.
+                |Do not connect the 12 V rail to Arduino 5V. Use a regulated 12 V supply capable of at least 30 mA; connect its negative to Arduino GND.
+                |
+                |PROTOCOL
+                |800 ms continuous beep = start; 400 ms silence follows.
+                |Each 200 ms bit slot: 0 = 50 ms beep; 1 = 150 ms beep. Bytes are MSB-first.
+                |Frame = payload length + ASCII payload + CRC-8. A long pause separates packets.
+                |
+                |LIVE RECEIVER
+                |Tap START LISTENING, then run the sketch. Live diagnostics show microphone RMS, sound/silence decisions, sampled bits and frame status. A packet is accepted only if its CRC-8 and T/H text both validate.
+            """.trimMargin()
+            copyCodeButton.text = "COPY ACTIVE ARDUINO CODE"
+        }
+
+        diagnosticsText.text = if (mode == Mode.PASSIVE) {
+            "Live diagnostics\nTone: waiting\nBits: none\nASCII: none\nTiming: waiting"
+        } else {
+            "Live diagnostics\nMode: active pulse detection\nSound threshold: 300 RMS\nBits: none\nFrame: waiting for 800 ms start beep"
+        }
+        if (announce) {
+            setStatus(if (mode == Mode.PASSIVE) "Passive frequency-tone mode selected." else "Active Morse-style pulse mode selected.")
+            appendLog(if (mode == Mode.PASSIVE) "Switched to passive frequency-tone receiver." else "Switched to active OOK pulse receiver.")
+        }
+    }
+
+    private fun copyArduinoCode() {
+        val code = if (selectedMode == Mode.PASSIVE) passiveArduinoCode else activeArduinoCode
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("AcousticRX Arduino sketch", code))
+        copyCodeButton.text = "ARDUINO CODE COPIED"
+        appendLog(if (selectedMode == Mode.PASSIVE) "Passive Arduino sketch copied." else "Active Arduino sketch copied.")
     }
 
     private fun appendLog(message: String) {
@@ -366,6 +625,7 @@ class MainActivity : Activity() {
             recorder = activeAudio
             disableAudioProcessing(activeAudio)
             decoder.reset()
+            activeDecoder.reset()
             clearToneTimeline()
             activeAudio.startRecording()
             listening = true
@@ -444,19 +704,26 @@ class MainActivity : Activity() {
                         }
                         val result = classify(ordered)
                         val centerMs = (samplesSeen - windowSize / 2) * 1000.0 / sampleRate
-                        val event = decoder.accept(centerMs, result.tone, result.level)
+                        val activeMode = selectedMode == Mode.ACTIVE
+                        val event = if (activeMode) {
+                            activeDecoder.accept(centerMs, result.level)
+                        } else {
+                            decoder.accept(centerMs, result.tone, result.level)
+                        }
                         frames++
 
-                        if (decoder.takeStartEvent()) {
+                        val startDetected = if (activeMode) activeDecoder.takeStartEvent() else decoder.takeStartEvent()
+                        if (startDetected) {
                             timelineStartMs = centerMs
+                            val markerLabel = if (activeMode) "ACTIVE START BEEP" else result.tone.label
                             addToneTimelineLine(String.format(
                                 Locale.US, "+%8.1f ms | START MARKER CONFIRMED | %s | RMS %d",
-                                0.0, result.tone.label, result.level
+                                0.0, markerLabel, result.level
                             ))
                             mainHandler.post {
                                 if (listening) {
                                     setStatus("Start marker detected. Recording tone timeline…")
-                                    appendLog("3 kHz start marker confirmed; tone timeline started.")
+                                    appendLog(if (activeMode) "800 ms active start beep confirmed; pulse timeline started." else "3 kHz start marker confirmed; tone timeline started.")
                                 }
                             }
                         }
@@ -464,14 +731,21 @@ class MainActivity : Activity() {
                         val markerTime = timelineStartMs
                         if (markerTime != null && centerMs > markerTime) {
                             val relativeMs = centerMs - markerTime
+                            val timelineLabel = if (activeMode) {
+                                if (result.level >= 300) "BUZZER ON" else "silence / low level"
+                            } else result.tone.label
                             addToneTimelineLine(String.format(
                                 Locale.US, "+%8.1f ms | %-20s | RMS %d",
-                                relativeMs, result.tone.label, result.level
+                                relativeMs, timelineLabel, result.level
                             ))
                         }
 
                         if (frames % 4 == 0) {
-                            val diagnostic = decoder.diagnosticSnapshot(result.tone, result.level)
+                            val diagnostic = if (activeMode) {
+                                activeDecoder.diagnosticSnapshot(result.level)
+                            } else {
+                                decoder.diagnosticSnapshot(result.tone, result.level)
+                            }
                             mainHandler.post {
                                 if (listening) {
                                     signalText.text = "Signal\nInput level " + result.level + " · " + result.tone.label
@@ -589,6 +863,146 @@ class MainActivity : Activity() {
 
         val power = q1 * q1 + q2 * q2 - coefficient * q1 * q2
         return sqrt(max(0.0, power)) / samples.size
+    }
+
+    private class ActiveDecoder {
+        private enum class State { WAIT_START, READ_FRAME }
+
+        private var state = State.WAIT_START
+        private var loudSinceMs: Double? = null
+        private var dataStartMs = 0.0
+        private var bitIndex = 0
+        private var currentByte = 0
+        private var bitsInByte = 0
+        private val frameBytes = ArrayList<Int>()
+        private var expectedFrameBytes = -1
+        private var sampleCount = 0
+        private var loudSamples = 0
+        private var startEvent = false
+
+        fun reset() {
+            state = State.WAIT_START
+            loudSinceMs = null
+            dataStartMs = 0.0
+            bitIndex = 0
+            currentByte = 0
+            bitsInByte = 0
+            frameBytes.clear()
+            expectedFrameBytes = -1
+            sampleCount = 0
+            loudSamples = 0
+            startEvent = false
+        }
+
+        fun takeStartEvent(): Boolean {
+            val value = startEvent
+            startEvent = false
+            return value
+        }
+
+        fun diagnosticSnapshot(level: Int): String {
+            val bits = bitIndex
+            val frameStatus = if (expectedFrameBytes < 0) "reading length byte"
+                else "received ${frameBytes.size}/${expectedFrameBytes} frame bytes"
+            return "Mode: active OOK pulse width | RMS $level" +
+                "\nDecoder: $state | accepted bits: $bits" +
+                "\nFrame: $frameStatus" +
+                "\nCurrent sample window: $loudSamples/$sampleCount loud frames" +
+                "\nThreshold: 300 RMS (sound above threshold = buzzer ON)"
+        }
+
+        fun accept(timeMs: Double, level: Int): AcousticDecoder.Packet? {
+            val loud = level >= 300
+
+            if (state == State.WAIT_START) {
+                if (loud) {
+                    if (loudSinceMs == null) loudSinceMs = timeMs
+                    if (timeMs - (loudSinceMs ?: timeMs) >= 500.0) {
+                        state = State.READ_FRAME
+                        dataStartMs = (loudSinceMs ?: timeMs) + 1200.0
+                        bitIndex = 0
+                        currentByte = 0
+                        bitsInByte = 0
+                        frameBytes.clear()
+                        expectedFrameBytes = -1
+                        startEvent = true
+                    }
+                } else {
+                    loudSinceMs = null
+                }
+                return null
+            }
+
+            val targetCenter = dataStartMs + 100.0 + bitIndex * 200.0
+            if (timeMs < targetCenter - 30.0) return null
+
+            if (timeMs <= targetCenter + 30.0) {
+                sampleCount++
+                if (loud) loudSamples++
+                return null
+            }
+
+            val bit = if (sampleCount > 0 && loudSamples * 2 >= sampleCount) 1 else 0
+            sampleCount = 0
+            loudSamples = 0
+            appendBit(bit)
+            return null
+        }
+
+        private fun appendBit(bit: Int): AcousticDecoder.Packet? {
+            currentByte = (currentByte shl 1) or bit
+            bitsInByte++
+            bitIndex++
+
+            if (bitsInByte < 8) return null
+
+            val value = currentByte
+            frameBytes.add(value)
+            currentByte = 0
+            bitsInByte = 0
+
+            if (frameBytes.size == 1) {
+                if (value !in 1..80) {
+                    reset()
+                    return null
+                }
+                expectedFrameBytes = value + 2 // length + payload + CRC byte
+            }
+
+            if (expectedFrameBytes > 0 && frameBytes.size == expectedFrameBytes) {
+                val length = frameBytes[0]
+                val payloadBytes = frameBytes.subList(1, 1 + length)
+                val receivedCrc = frameBytes.last()
+                val payload = payloadBytes.joinToString("") { it.toChar().toString() }
+                val calculatedCrc = crc8(payloadBytes)
+                val packet = if (receivedCrc == calculatedCrc) parse(payload) else null
+                reset()
+                return packet
+            }
+            return null
+        }
+
+        private fun crc8(bytes: List<Int>): Int {
+            var crc = 0
+            for (value in bytes) {
+                crc = crc xor value
+                repeat(8) {
+                    crc = if ((crc and 0x80) != 0) ((crc shl 1) xor 0x07) and 0xFF
+                    else (crc shl 1) and 0xFF
+                }
+            }
+            return crc
+        }
+
+        private fun parse(raw: String): AcousticDecoder.Packet? {
+            val regex = Regex("""T:([-+]?\\d+(?:\\.\\d+)?),H:([-+]?\\d+(?:\\.\\d+)?)""")
+            val match = regex.matchEntire(raw.trim()) ?: return null
+            return AcousticDecoder.Packet(
+                raw,
+                match.groupValues[1].toDoubleOrNull(),
+                match.groupValues[2].toDoubleOrNull()
+            )
+        }
     }
 
     private class AcousticDecoder {
