@@ -2,6 +2,8 @@ package com.xaacryan.acousticrx
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -39,6 +41,8 @@ class MainActivity : Activity() {
     private lateinit var humidityText: TextView
     private lateinit var signalText: TextView
     private lateinit var diagnosticsText: TextView
+    private lateinit var timelineText: TextView
+    private lateinit var copyTimelineButton: Button
     private lateinit var packetText: TextView
     private lateinit var logText: TextView
     private lateinit var startButton: Button
@@ -48,6 +52,9 @@ class MainActivity : Activity() {
     @Volatile private var recorder: AudioRecord? = null
     private var audioThread: Thread? = null
     private val decoder = AcousticDecoder()
+    private val timelineLock = Any()
+    private val toneTimeline = ArrayList<String>()
+    @Volatile private var timelineStartMs: Double? = null
 
     private val green = Color.rgb(74, 222, 128)
     private val muted = Color.rgb(156, 163, 175)
@@ -121,6 +128,15 @@ class MainActivity : Activity() {
 
         diagnosticsText = section("Live diagnostics", "Tone: waiting\nBits: none\nASCII: none\nTiming: waiting")
         content.addView(diagnosticsText, matchWrap())
+
+        timelineText = section("Tone timeline", "Start listening to capture the tone timeline.")
+        content.addView(timelineText, matchWrap())
+
+        copyTimelineButton = Button(this).apply {
+            text = "COPY TONE TIMELINE"
+            setOnClickListener { copyToneTimeline() }
+        }
+        content.addView(copyTimelineButton, matchWrap())
 
         packetText = section("Last decoded packet", "No packet received yet")
         content.addView(packetText, matchWrap())
@@ -244,6 +260,49 @@ class MainActivity : Activity() {
         logText.text = if (old.isBlank()) message else "$old\n$message"
     }
 
+    private fun clearToneTimeline() {
+        synchronized(timelineLock) {
+            toneTimeline.clear()
+        }
+        timelineStartMs = null
+        timelineText.text = "Tone timeline\nWaiting for the 3 kHz start marker…"
+    }
+
+    private fun addToneTimelineLine(line: String) {
+        synchronized(timelineLock) {
+            toneTimeline.add(line)
+            if (toneTimeline.size > 1800) {
+                toneTimeline.removeAt(0)
+            }
+        }
+    }
+
+    private fun timelineSnapshot(): String {
+        return synchronized(timelineLock) {
+            if (toneTimeline.isEmpty()) {
+                "No tone timeline captured yet."
+            } else {
+                "AcousticRX tone timeline (10.67 ms analysis hop)\n" +
+                    toneTimeline.joinToString("\n")
+            }
+        }
+    }
+
+    private fun refreshTimelineView() {
+        val lines = synchronized(timelineLock) {
+            toneTimeline.takeLast(28).toList()
+        }
+        timelineText.text = "Tone timeline (relative to start marker)\n" +
+            if (lines.isEmpty()) "Waiting for start marker…" else lines.joinToString("\n")
+    }
+
+    private fun copyToneTimeline() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("AcousticRX tone timeline", timelineSnapshot()))
+        copyTimelineButton.text = "COPIED"
+        appendLog("Tone timeline copied to clipboard.")
+    }
+
     private fun requestAndStart() {
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
@@ -305,6 +364,7 @@ class MainActivity : Activity() {
             recorder = activeAudio
             disableAudioProcessing(activeAudio)
             decoder.reset()
+            clearToneTimeline()
             activeAudio.startRecording()
             listening = true
             startButton.isEnabled = false
@@ -385,12 +445,36 @@ class MainActivity : Activity() {
                         val event = decoder.accept(centerMs, result.tone, result.level)
                         frames++
 
+                        if (decoder.takeStartEvent()) {
+                            timelineStartMs = centerMs
+                            addToneTimelineLine(String.format(
+                                Locale.US, "+%8.1f ms | START MARKER CONFIRMED | %s | RMS %d",
+                                0.0, result.tone.label, result.level
+                            ))
+                            mainHandler.post {
+                                if (listening) {
+                                    setStatus("Start marker detected. Recording tone timeline…")
+                                    appendLog("3 kHz start marker confirmed; tone timeline started.")
+                                }
+                            }
+                        }
+
+                        val markerTime = timelineStartMs
+                        if (markerTime != null) {
+                            val relativeMs = centerMs - markerTime
+                            addToneTimelineLine(String.format(
+                                Locale.US, "+%8.1f ms | %-20s | RMS %d",
+                                relativeMs, result.tone.label, result.level
+                            ))
+                        }
+
                         if (frames % 4 == 0) {
                             val diagnostic = decoder.diagnosticSnapshot(result.tone, result.level)
                             mainHandler.post {
                                 if (listening) {
                                     signalText.text = "Signal\nInput level " + result.level + " · " + result.tone.label
                                     diagnosticsText.text = "Live diagnostics\n" + diagnostic
+                                    refreshTimelineView()
                                 }
                             }
                         }
@@ -410,14 +494,6 @@ class MainActivity : Activity() {
                             }
                         }
 
-                        if (decoder.takeStartEvent()) {
-                            mainHandler.post {
-                                if (listening) {
-                                    setStatus("Start marker detected. Decoding packet…")
-                                    appendLog("3 kHz packet marker detected.")
-                                }
-                            }
-                        }
                     }
                 }
             }
