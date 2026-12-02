@@ -182,14 +182,14 @@ class MainActivity : Activity() {
       val validTone=r.tone==Tone.START&&r.strength3k>=0.16&&r.level>=12
       if(validTone){hits++;sum+=r.level;strengthSum+=r.strength3k}
       if(frames%4==0){
-       val live=calibrationLiveSummary(r.level,r.strength2k,hits)
+       val live=calibrationLiveSummary(r.level,r.strength3k,hits)
        handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=live}
       }
       if(hits>=12){val measured=(sum/hits).toInt();val strength=strengthSum/hits;calibratedRms=measured;calibratedStrength=strength
        getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("calibrated_buzzer_rms_3k",measured).putFloat("calibrated_strength_3k",strength.toFloat()).putBoolean("buzzer_calibrated",true).apply()
        calibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text="CALIBRATION SAVED\n"+calibrationSummary()+"\n\nMeasured during the Arduino 3 kHz reference tone.";setStatus("Calibration saved. Reference RMS: "+measured);appendLog("Calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
      }else{val event=decoder.accept((seen-windowSize/2)*1000.0/sampleRate,r.tone,r.level)
-      if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 3 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
+      if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 2 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
        handler.post{signal=s;diagnostics=d;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\n"+s;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
       if(event!=null)handler.post{packet=event.raw
        if(event.temperature!=null&&event.humidity!=null){temperature=String.format(Locale.US,"%.1f",event.temperature);humidity=String.format(Locale.US,"%.1f",event.humidity);setStatus("Received "+temperature+" °C, "+humidity+"% RH.");appendLog("Received T="+temperature+" °C, RH="+humidity+"%.")}
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
 
     private enum class Tone(val label: String) {
         ZERO("1 kHz / bit 0"),
-        ONE("3 kHz / bit 1"),
+        ONE("2 kHz / bit 1"),
         START("3 kHz / start"),
         NONE("silence / unclear")
     }
@@ -313,7 +313,7 @@ class MainActivity : Activity() {
             return "Tone: " + tone.label + " | RMS " + level +
                 "\nDecoder: " + state.name + " | accepted bits: " + bits.length +
                 "\nGoertzel strength / RMS: 1 kHz " + String.format(Locale.US, "%.2f", result.strength1k) +
-                " | 3 kHz " + String.format(Locale.US, "%.2f", result.strength2k) +
+                " | 2 kHz " + String.format(Locale.US, "%.2f", result.strength2k) +
                 " | 3 kHz " + String.format(Locale.US, "%.2f", result.strength3k) +
                 "\nBits: " + (if (bits.isEmpty()) "none" else bits.takeLast(160)) +
                 "\nASCII: " + (if (ascii.isEmpty()) "none" else ascii.toString()) +
