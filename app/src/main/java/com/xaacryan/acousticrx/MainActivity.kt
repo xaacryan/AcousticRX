@@ -136,7 +136,7 @@ class MainActivity : Activity() {
     content.addView(button("COPY SKETCH",accent){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AcousticRX sketch",selectedSketch));appendLog("Arduino sketch copied.");setStatus("Sketch copied. Paste into Arduino IDE.")},params(52))
     val code=card(selectedSketch,11f,Color.rgb(218,226,238));code.typeface=Typeface.MONOSPACE;txt("Bundled offline as an app asset.",12f,muted)}
    Page.WIRING->{txt(if(mode==Mode.MORSE)"MORSE WIRING" else "TONAL WIRING",12f,accent,true);txt("Arduino Uno R3 connection guide",23f,Color.WHITE,true)
-    if(mode==Mode.MORSE){mono("MORSE RECEIVER\nDHT22: VCC → 5V; GND → GND; DATA → D2 (4.7kΩ–10kΩ pull-up if bare sensor).\nMORSE CALIBRATE button: D6 → button → GND.\nMORSE READ ONCE button: D7 → button → GND.\nMorse acoustic output: D9 → suitable buzzer/driver input; driver GND → Arduino GND.\nDo not connect an 8Ω speaker directly to D9.\nTonal controls remain separate: D4 calibration, D5 read once.")}else{
+    if(mode==Mode.MORSE){mono("MORSE RECEIVER\nDHT22: VCC → 5V; GND → GND; DATA → D2 (4.7kΩ–10kΩ pull-up if bare sensor).\nMORSE CALIBRATE button: D6 → button → GND.\nMORSE READ ONCE button: D7 → button → GND.\nMorse acoustic output: D9 → suitable buzzer/driver input; driver GND → Arduino GND.\nDo not connect an 8Ω speaker directly to D9.")}else{
     txt("PUSHBUTTONS",16f,Color.WHITE,true,0,10);mono("CALIBRATE: one leg → D4; opposite leg → GND.\nREAD ONCE: one leg → D5; opposite leg → GND.\nBoth use INPUT_PULLUP; no external pull-up resistors. Pressed = LOW.")
     txt("DHT22 SENSOR",16f,Color.WHITE,true,0,10);mono("VCC → 5V\nGND → GND\nDATA → D2\nBare 4-pin DHT22: 4.7 kΩ–10 kΩ pull-up from DATA to 5V. Many 3-pin modules include it.")
     txt("ACOUSTIC OUTPUT",16f,Color.WHITE,true,0,10);mono("D9 → existing buzzer / driver signal input\nArduino GND → driver GND\nDo NOT connect the 8 Ω, 0.25 W speaker directly to D9. Use a suitable amplifier/driver stage with shared ground.")
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
     mono("       ARDUINO UNO R3\n  ┌────────────────────────┐\n  │ 5V  ───── DHT22 VCC   │\n  │ GND ───── DHT22 GND   │\n  │ D2  ───── DHT22 DATA  │\n  │ D4  ── CAL button ─ GND│\n  │ D5  ── READ button ─ GND│\n  │ D9  ── buzzer/driver IN│\n  │ D8  ── unused          │\n  │ GND ── driver GND     │\n  └────────────────────────┘\n\nPhone microphone ))) receives signal. Electret mic is not used by this app.")
     txt("TACTILE SWITCH",16f,Color.WHITE,true,0,10);txt("A typical 4-leg tactile switch has two internally connected legs on each side. Place it across the breadboard centre gap and use one leg from each side. Verify with continuity mode if unsure.",13f,muted)
     }}
-   Page.DIAGNOSTICS->{txt("DIAGNOSTICS",12f,accent,true);txt("Live signal analysis",24f,Color.WHITE,true);statusText=card(status,14f,green);diagnosticsText=card(diagnostics,12f,Color.rgb(218,226,238));diagnosticsText.typeface=Typeface.MONOSPACE}
+   Page.DIAGNOSTICS->{txt(if(mode==Mode.MORSE)"MORSE DIAGNOSTICS" else "TONAL DIAGNOSTICS",12f,accent,true);txt(if(mode==Mode.MORSE)"Live carrier-envelope and pulse-width analysis" else "Live frequency and signal analysis",24f,Color.WHITE,true);statusText=card(status,14f,green);diagnosticsText=card(diagnostics,12f,Color.rgb(218,226,238));diagnosticsText.typeface=Typeface.MONOSPACE}
    Page.CONTINUOUS->{txt("CONTINUOUS READING",12f,accent,true);txt("Not implemented yet",24f,Color.WHITE,true)
     txt("Intentionally a placeholder. No automatic polling or continuous Arduino transmission exists yet. The physical READ ONCE button is the only data-transmission trigger.",14f,muted)}
   }
@@ -172,21 +172,21 @@ class MainActivity : Activity() {
   p.edit().putString("logs",(old.lines().filter{it.isNotBlank()}+"["+stamp+"] "+s).takeLast(500).joinToString("\n")).apply()
   if(::logText.isInitialized&&page==Page.LOGS)logText.text=loadLogs()}
  private fun requestMic(){if(Build.VERSION.SDK_INT>=23&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),1001)else startListening()}
- override fun onRequestPermissionsResult(c:Int,p:Array<out String>,r:IntArray){super.onRequestPermissionsResult(c,p,r);if(c==1001){if(r.isNotEmpty()&&r[0]==PackageManager.PERMISSION_GRANTED)startListening()else{calibrating=false;setStatus("Microphone permission denied.")}}}
+ override fun onRequestPermissionsResult(c:Int,p:Array<out String>,r:IntArray){super.onRequestPermissionsResult(c,p,r);if(c==1001){if(r.isNotEmpty()&&r[0]==PackageManager.PERMISSION_GRANTED)startListening()else{calibrating=false;morseCalibrating=false;setStatus("Microphone permission denied.")}}}
  private fun startListening(){
   if(listening)return
   try{
    val min=AudioRecord.getMinBufferSize(sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
-   if(min<=0){calibrating=false;setStatus("48 kHz capture unavailable.");return}
+   if(min<=0){calibrating=false;morseCalibrating=false;setStatus("48 kHz capture unavailable.");return}
    val size=max(min*2,windowSize*4);val src=if(Build.VERSION.SDK_INT>=24)MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.MIC
    var a=createRecorder(src,size);if(a==null||a.state!=AudioRecord.STATE_INITIALIZED){try{a?.release()}catch(_:Exception){};a=createRecorder(MediaRecorder.AudioSource.MIC,size)}
-   val audio=a;if(audio==null||audio.state!=AudioRecord.STATE_INITIALIZED){try{audio?.release()}catch(_:Exception){};calibrating=false;setStatus("Could not initialize microphone.");return}
+   val audio=a;if(audio==null||audio.state!=AudioRecord.STATE_INITIALIZED){try{audio?.release()}catch(_:Exception){};calibrating=false;morseCalibrating=false;setStatus("Could not initialize microphone.");return}
    recorder=audio;disableAudio(audio);decoder.reset();morseDecoder.reset();audio.startRecording();listening=true;window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
    setStatus(when { morseCalibrating -> "Morse calibration listening. Press D6 on Arduino."; calibrating -> "Tonal calibration listening. Press D4 on Arduino."; mode==Mode.MORSE -> "Morse listening. Press D7 to transmit."; else -> "Tonal listening. Press D5 to transmit." })
    appendLog(if(calibrating||morseCalibrating)"Calibration capture started."else"Microphone listening started.")
    Thread({captureLoop(audio)},"AcousticRX-Audio").apply{isDaemon=true;start()}
    if(page==Page.HOME){if(::listenButton.isInitialized)listenButton.isEnabled=false;if(::stopButton.isInitialized)stopButton.isEnabled=true}
-  }catch(e:Exception){listening=false;calibrating=false;setStatus("Audio error: "+(e.message?:"unknown"));appendLog("Audio start failed: "+e.javaClass.simpleName)}
+  }catch(e:Exception){listening=false;calibrating=false;morseCalibrating=false;setStatus("Audio error: "+(e.message?:"unknown"));appendLog("Audio start failed: "+e.javaClass.simpleName)}
  }
  private fun createRecorder(src:Int,size:Int):AudioRecord?=try{AudioRecord(src,sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size)}catch(_:Exception){null}
  private fun disableAudio(a:AudioRecord){try{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(a.audioSessionId)?.enabled=false}catch(_:Exception){}
