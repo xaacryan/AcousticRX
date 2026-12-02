@@ -111,6 +111,51 @@ void readAndTransmitMorseOnce() {
   sendMorsePacket(payload);
 }
 
+// Original Tonal FSK transmission retained for the Tonal Receiver mode.
+#define FREQ_ZERO 1000
+#define FREQ_ONE 2000
+#define FREQ_START 3000
+#define BIT_TONE_MS 50
+#define BIT_GAP_MS 5
+
+void sendTonalBit(bool bitValue) {
+  tone(ACOUSTIC_OUT, bitValue ? FREQ_ONE : FREQ_ZERO);
+  delay(BIT_TONE_MS);
+  noTone(ACOUSTIC_OUT);
+  delay(BIT_GAP_MS);
+}
+
+void sendTonalByte(uint8_t value) {
+  for (int8_t bit = 7; bit >= 0; --bit) sendTonalBit((value >> bit) & 0x01);
+}
+
+void sendTonalPacket(const char *message) {
+  tone(ACOUSTIC_OUT, FREQ_START);
+  delay(200);
+  noTone(ACOUSTIC_OUT);
+  delay(100);
+  for (const char *p = message; *p != '\\0'; ++p) sendTonalByte((uint8_t)*p);
+  noTone(ACOUSTIC_OUT);
+}
+
+void readAndTransmitTonalOnce() {
+  const float humidity = dht.readHumidity();
+  const float temperature = dht.readTemperature();
+  if (isnan(humidity) || isnan(temperature)) {
+    Serial.println(F("ERROR: DHT22 read failed"));
+    return;
+  }
+  char temperatureText[12], humidityText[12];
+  dtostrf(temperature, 1, 1, temperatureText);
+  dtostrf(humidity, 1, 1, humidityText);
+  char payload[32];
+  snprintf(payload, sizeof(payload), "T:%s,H:%s", temperatureText, humidityText);
+  Serial.print(F("TONAL TX ONCE: "));
+  Serial.println(payload);
+  sendTonalPacket(payload);
+  Serial.println(F("Tonal transmission complete"));
+}
+
 void setup() {
   Serial.begin(9600);
   pinMode(ACOUSTIC_OUT, OUTPUT);
@@ -137,8 +182,7 @@ void loop() {
   }
 
   if (buttonPressed(TONAL_READ_BUTTON)) {
-    Serial.println(F("Tonal READ ONCE is handled by the original Tonal sketch."));
-    Serial.println(F("Use the original AcousticRX_Uno_DHT22.ino for Tonal FSK transmission."));
+    readAndTransmitTonalOnce();
   }
 
   if (buttonPressed(MORSE_CALIBRATE_BUTTON)) emitMorseCalibration();
