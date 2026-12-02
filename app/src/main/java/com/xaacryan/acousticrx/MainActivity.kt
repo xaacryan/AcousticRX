@@ -108,7 +108,11 @@ class MainActivity : Activity() {
    Page.CALIBRATION->{txt("SETTINGS  /  CALIBRATION",12f,accent,true);txt("Buzzer reference calibration",24f,Color.WHITE,true)
     calibrationText=card(calibrationSummary(),14f,green);txt("HOW TO CALIBRATE",16f,Color.WHITE,true,0,12)
     txt("1. Keep the phone microphone at the reception position.\n2. Press START CALIBRATION.\n3. When capture starts, press the physical CALIBRATE button wired to Arduino D4.\n4. Arduino emits a 2 kHz reference tone; the app measures and saves it.",14f,muted)
-    content.addView(button("START CALIBRATION",accent){calibrating=true;requestMic()},params(58))
+    content.addView(button("START CALIBRATION",accent){
+     calibrating=true
+     calibrationText.text="Starting microphone…"
+     requestMic()
+    },params(58))
     content.addView(button("STOP CALIBRATION",Color.rgb(160,75,75)){stopListening()},params(50))
     txt("The app cannot trigger Arduino. The physical button generates the tone.",12f,muted)}
    Page.SKETCHES->{txt("ARDUINO SKETCHES",12f,accent,true);txt("Stored in the app",24f,Color.WHITE,true)
@@ -139,6 +143,10 @@ class MainActivity : Activity() {
  private fun params(h:Int=-1)=LinearLayout.LayoutParams(-1,if(h<0)-2 else dp(h)).apply{bottomMargin=dp(9)}
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun calibrationSummary()=if(calibratedRms>0)"Saved reference RMS: "+calibratedRms+"\n2 kHz strength: "+String.format(Locale.US,"%.3f",calibratedStrength)else"No calibration saved."
+ private fun calibrationLiveSummary(rms:Int,strength:Double,hits:Int):String {
+  val saved=if(calibratedRms>0)"Previous saved calibration: RMS $calibratedRms · strength "+String.format(Locale.US,"%.3f",calibratedStrength)+"\n" else ""
+  return saved+"MICROPHONE LIVE\nInput RMS: $rms\n2 kHz strength: "+String.format(Locale.US,"%.3f",strength)+"\nValid tone windows: $hits / 12\n"+if(hits>0)"2 kHz reference detected…" else "Waiting for the Arduino 2 kHz tone…"
+ }
  private fun setStatus(s:String){status=s;if(::statusText.isInitialized)statusText.text=s}
  private fun loadLogs()=getSharedPreferences("acousticrx",MODE_PRIVATE).getString("logs","")?.takeIf{it.isNotBlank()}?:"No logs yet."
  private fun appendLog(s:String){val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(java.util.Date());val p=getSharedPreferences("acousticrx",MODE_PRIVATE);val old=p.getString("logs","")?:""
@@ -170,10 +178,16 @@ class MainActivity : Activity() {
   try{while(listening){val n=audio.read(input,0,input.size,AudioRecord.READ_BLOCKING);if(n<0)throw IllegalStateException("AudioRecord read error "+n)
    for(i in 0 until n){ring[pos]=input[i];pos=(pos+1)%windowSize;seen++
     if(seen>=windowSize&&seen%hopSize==0L){val samples=ShortArray(windowSize);for(j in 0 until windowSize)samples[j]=ring[(pos+j)%windowSize];val r=classify(samples)
-     if(calibrating){if(r.tone==Tone.ONE&&r.strength2k>=0.16&&r.level>=35){hits++;sum+=r.level;strengthSum+=r.strength2k}else{hits=0;sum=0;strengthSum=0.0}
+     if(calibrating){
+      val validTone=r.tone==Tone.ONE&&r.strength2k>=0.16&&r.level>=12
+      if(validTone){hits++;sum+=r.level;strengthSum+=r.strength2k}
+      if(frames%4==0){
+       val live=calibrationLiveSummary(r.level,r.strength2k,hits)
+       handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=live}
+      }
       if(hits>=12){val measured=(sum/hits).toInt();val strength=strengthSum/hits;calibratedRms=measured;calibratedStrength=strength
        getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("calibrated_buzzer_rms",measured).putFloat("calibrated_strength_2k",strength.toFloat()).putBoolean("buzzer_calibrated",true).apply()
-       calibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=calibrationSummary();setStatus("Calibration saved. Reference RMS: "+measured);appendLog("Calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
+       calibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text="CALIBRATION SAVED\n"+calibrationSummary()+"\n\nMeasured during the Arduino 2 kHz reference tone.";setStatus("Calibration saved. Reference RMS: "+measured);appendLog("Calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
      }else{val event=decoder.accept((seen-windowSize/2)*1000.0/sampleRate,r.tone,r.level)
       if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 2 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
        handler.post{signal=s;diagnostics=d;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\n"+s;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
@@ -218,7 +232,7 @@ class MainActivity : Activity() {
             squareSum += centered * centered
         }
         val rms = sqrt(squareSum / samples.size)
-        val minimumRms = if (calibrating) 35.0 else max(35.0, calibratedRms * 0.15)
+        val minimumRms = if (calibrating) 12.0 else max(35.0, calibratedRms * 0.15)
         if (rms < minimumRms) return ToneResult(Tone.NONE, rms.toInt(), 0.0, 0.0, 0.0)
 
         val m1000 = goertzelMagnitude(samples, 1000.0, mean)
