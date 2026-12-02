@@ -198,7 +198,7 @@ class MainActivity : Activity() {
    for(i in 0 until n){ring[pos]=input[i];pos=(pos+1)%windowSize;seen++
     if(seen>=windowSize&&seen%hopSize==0L){val samples=ShortArray(windowSize);for(j in 0 until windowSize)samples[j]=ring[(pos+j)%windowSize];val r=classify(samples)
      if(morseCalibrating){
-      if(r.level>=12){hits++;sum+=r.level}
+      if(r.level>=12&&r.strength2k>=0.16){hits++;sum+=r.level}
       if(frames%4==0){val live="MORSE MICROPHONE LIVE\\nInput RMS: "+r.level+"\\nValid envelope windows: $hits / 12\\n"+if(hits>0)"Carrier detected…" else "Waiting for Morse calibration pulse…";handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=live}}
       if(hits>=12){val measured=(sum/hits).toInt();morseCalibratedRms=measured;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("morse_calibrated_rms",measured).apply();morseCalibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text="MORSE CALIBRATION SAVED\\n"+morseCalibrationSummary();setStatus("Morse calibration saved. RMS: "+measured);appendLog("Morse envelope calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
      }else if(calibrating){
