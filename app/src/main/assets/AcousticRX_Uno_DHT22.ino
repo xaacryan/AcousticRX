@@ -70,8 +70,15 @@ void readAndTransmitOnce() {
     return;
   }
 
+  // AVR printf on the Uno is built without floating-point formatting,
+  // so snprintf("%.1f") prints '?' instead of the sensor values.
+  char temperatureText[12];
+  char humidityText[12];
+  dtostrf(temperature, 1, 1, temperatureText);
+  dtostrf(humidity, 1, 1, humidityText);
+
   char payload[32];
-  snprintf(payload, sizeof(payload), "T:%.1f,H:%.1f", temperature, humidity);
+  snprintf(payload, sizeof(payload), "T:%s,H:%s", temperatureText, humidityText);
   Serial.print(F("TX ONCE: "));
   Serial.println(payload);
   sendPacket(payload);
