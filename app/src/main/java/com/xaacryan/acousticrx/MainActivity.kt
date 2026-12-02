@@ -49,7 +49,7 @@ class MainActivity : Activity() {
  @Volatile private var calibratedRms=0
  @Volatile private var calibratedStrength=0.0
  @Volatile private var recorder:AudioRecord?=null
- private lateinit var root:LinearLayout; private lateinit var content:LinearLayout; private lateinit var backButton:Button
+ private lateinit var root:LinearLayout; private lateinit var content:LinearLayout; private lateinit var backButton:Button; private lateinit var menuButton:Button
  private lateinit var statusText:TextView; private lateinit var listenButton:Button; private lateinit var stopButton:Button
  private lateinit var calibrationText:TextView; private lateinit var logText:TextView
  private lateinit var signalText:TextView; private lateinit var packetText:TextView; private lateinit var diagnosticsText:TextView
@@ -78,7 +78,8 @@ class MainActivity : Activity() {
   bar.addView(TextView(this).apply{text="AcousticRX";textSize=22f;setTextColor(Color.WHITE);typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(52),1f))
   modeSwitch=Switch(this).apply{textOn="MORSE";textOff="TONAL";showText=true;isChecked=mode==Mode.MORSE;setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(listening)stopListening();mode=if(checked)Mode.MORSE else Mode.TONAL;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}}
   bar.addView(modeSwitch,LinearLayout.LayoutParams(-2,dp(48)))
-  bar.addView(Button(this).apply{text="⋮";textSize=24f;setTextColor(Color.WHITE);background=round(panel);setOnClickListener{showMenu(this)}},LinearLayout.LayoutParams(dp(48),dp(46)))
+  menuButton=Button(this).apply{text="LIVE";textSize=13f;setTextColor(Color.WHITE);background=round(panel);setOnClickListener{if(page==Page.HOME)showPage(Page.LIVE)else showMenu(this)}}
+  bar.addView(menuButton,LinearLayout.LayoutParams(dp(82),dp(46)))
   root.addView(bar)
   val scroll=ScrollView(this);content=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(24))}
   scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -98,13 +99,13 @@ class MainActivity : Activity() {
    "Diagnostics"->showPage(Page.DIAGNOSTICS);"Continuous Reading (coming later)"->showPage(Page.CONTINUOUS);else->showPage(Page.HOME)};true};m.show()
  }
  private fun showPage(p:Page){
-  page=p;content.removeAllViews();if(::backButton.isInitialized)backButton.visibility=if(p==Page.HOME)View.GONE else View.VISIBLE
+  page=p;content.removeAllViews();if(::backButton.isInitialized)backButton.visibility=if(p==Page.HOME)View.GONE else View.VISIBLE;if(::menuButton.isInitialized)menuButton.text=if(p==Page.HOME)"LIVE FEED" else "⋮"
   when(p){
    Page.HOME->{txt(if(mode==Mode.MORSE)"MORSE RECEIVER" else "TONAL RECEIVER",12f,accent,true);txt("Ready to listen",27f,Color.WHITE,true)
     statusText=card(status,15f,green)
     listenButton=button("LISTEN",green){calibrating=false;morseCalibrating=false;requestMic()};listenButton.isEnabled=!listening;content.addView(listenButton,params(58))
     stopButton=button("STOP LISTENING",Color.rgb(190,65,65)){stopListening()};stopButton.isEnabled=listening;content.addView(stopButton,params(58))
-    content.addView(button("LIVE FEED",accent){showPage(Page.LIVE)},params(50))
+    content.addView(button("⋮  MENU",panel){showMenu(menuButton)},params(50))
     txt("Use the top toggle to switch receiver modes. The menu contains mode-specific tools.",13f,muted)}
    Page.LIVE->{txt(if(mode==Mode.MORSE)"MORSE LIVE FEED" else "TONAL LIVE FEED",12f,accent,true);txt("Current receiver activity",24f,Color.WHITE,true);card(status,14f,green)
     val row=LinearLayout(this).apply{orientation=0}
