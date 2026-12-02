@@ -2,7 +2,7 @@
 
 // AcousticRX - Arduino Uno R3 + DHT22
 // Passive FSK acoustic telemetry. No automatic or continuous transmission.
-// Press the physical CALIBRATE button to emit a 2 kHz reference tone.
+// Press the physical CALIBRATE button to emit a 3 kHz reference tone.
 // Press the physical READ ONCE button to send exactly one sensor packet.
 
 #define DHTPIN 2
@@ -54,8 +54,8 @@ void sendPacket(const char *message) {
 }
 
 void emitCalibrationTone() {
-  Serial.println(F("CALIBRATION: 2 kHz reference tone"));
-  tone(ACOUSTIC_OUT, FREQ_ONE);
+  Serial.println(F("CALIBRATION: 3 kHz reference tone"));
+  tone(ACOUSTIC_OUT, FREQ_START);
   delay(700);
   noTone(ACOUSTIC_OUT);
   Serial.println(F("Calibration tone complete"));
