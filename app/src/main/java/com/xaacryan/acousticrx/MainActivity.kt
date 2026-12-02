@@ -39,9 +39,9 @@ class MainActivity : Activity() {
  private enum class Mode { MORSE, TONAL }
  private enum class Page { HOME,LIVE,LOGS,SETTINGS,CALIBRATION,SKETCHES,WIRING,DIAGNOSTICS,CONTINUOUS }
  private var page=Page.HOME
- private var mode=Mode.MORSE
+ @Volatile private var mode=Mode.MORSE
  private lateinit var modeSwitch:Switch
- private var morseCalibrating=false
+ @Volatile private var morseCalibrating=false
  @Volatile private var morseCalibratedRms=0
  private val morseDecoder=MorseDecoder()
  @Volatile private var listening=false
