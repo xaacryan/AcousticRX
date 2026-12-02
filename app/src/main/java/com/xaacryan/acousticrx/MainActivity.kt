@@ -260,7 +260,7 @@ class MainActivity : Activity() {
             squareSum += centered * centered
         }
         val rms = sqrt(squareSum / samples.size)
-        val minimumRms = if (calibrating) 12.0 else max(35.0, calibratedRms * 0.15)
+        val minimumRms = if (calibrating || morseCalibrating) 12.0 else max(35.0, calibratedRms * 0.15)
         if (rms < minimumRms) return ToneResult(Tone.NONE, rms.toInt(), 0.0, 0.0, 0.0)
 
         val m1000 = goertzelMagnitude(samples, 1000.0, mean)
