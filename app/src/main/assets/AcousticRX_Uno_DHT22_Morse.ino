@@ -1,18 +1,21 @@
 #include <DHT.h>
+#include <string.h>
 
-// AcousticRX Morse / OOK receiver transmitter
-// Tonal mode remains on D4 (3 kHz calibration) and D5 (FSK read once).
-// Morse mode uses D6 (2 kHz envelope calibration) and D7 (Morse read once).
-// Morse framing: 800 ms start pulse, 100 ms gap, then
-// length byte + payload bytes + CRC-8 (poly 0x07, init 0).
-// Each bit is a 2 kHz carrier pulse followed by 50 ms silence:
-// 0 = 50 ms ON; 1 = 150 ms ON.
+// AcousticRX - Morse / OOK transmitter for Arduino Uno R3 + DHT22.
+// This sketch is dedicated to Morse Receiver mode.
+// DHT22 DATA: D2
+// Morse CALIBRATE button: D6 to GND (INPUT_PULLUP)
+// Morse READ ONCE button: D7 to GND (INPUT_PULLUP)
+// Acoustic output: D9 to a suitable buzzer/driver input.
+//
+// Frame: 800 ms 2 kHz start pulse, 100 ms silence,
+// 8-bit payload length, payload bytes, then CRC-8 (poly 0x07, init 0).
+// Bits are MSB first. Every bit has a 50 ms OFF gap:
+// 0 = 50 ms carrier ON; 1 = 150 ms carrier ON.
 
 #define DHTPIN 2
 #define DHTTYPE DHT22
 #define ACOUSTIC_OUT 9
-#define TONAL_CALIBRATE_BUTTON 4
-#define TONAL_READ_BUTTON 5
 #define MORSE_CALIBRATE_BUTTON 6
 #define MORSE_READ_BUTTON 7
 
@@ -30,6 +33,14 @@ bool buttonPressed(uint8_t pin) {
   while (digitalRead(pin) == LOW) delay(1);
   delay(25);
   return true;
+}
+
+void emitMorseCalibration() {
+  Serial.println(F("MORSE CALIBRATION: 2 kHz reference carrier"));
+  tone(ACOUSTIC_OUT, MORSE_CARRIER_HZ);
+  delay(700);
+  noTone(ACOUSTIC_OUT);
+  Serial.println(F("Morse calibration complete"));
 }
 
 void sendMorseBit(bool bitValue) {
@@ -54,14 +65,6 @@ uint8_t crc8(const uint8_t *data, size_t length) {
     }
   }
   return crc;
-}
-
-void emitMorseCalibration() {
-  Serial.println(F("MORSE CALIBRATION: 2 kHz envelope reference"));
-  tone(ACOUSTIC_OUT, MORSE_CARRIER_HZ);
-  delay(700);
-  noTone(ACOUSTIC_OUT);
-  Serial.println(F("Morse calibration complete"));
 }
 
 void sendMorsePacket(const char *payload) {
@@ -101,6 +104,7 @@ void readAndTransmitMorseOnce() {
     return;
   }
 
+  // AVR printf on Uno does not enable float formatting by default.
   char temperatureText[12];
   char humidityText[12];
   dtostrf(temperature, 1, 1, temperatureText);
@@ -111,80 +115,20 @@ void readAndTransmitMorseOnce() {
   sendMorsePacket(payload);
 }
 
-// Original Tonal FSK transmission retained for the Tonal Receiver mode.
-#define FREQ_ZERO 1000
-#define FREQ_ONE 2000
-#define FREQ_START 3000
-#define BIT_TONE_MS 50
-#define BIT_GAP_MS 5
-
-void sendTonalBit(bool bitValue) {
-  tone(ACOUSTIC_OUT, bitValue ? FREQ_ONE : FREQ_ZERO);
-  delay(BIT_TONE_MS);
-  noTone(ACOUSTIC_OUT);
-  delay(BIT_GAP_MS);
-}
-
-void sendTonalByte(uint8_t value) {
-  for (int8_t bit = 7; bit >= 0; --bit) sendTonalBit((value >> bit) & 0x01);
-}
-
-void sendTonalPacket(const char *message) {
-  tone(ACOUSTIC_OUT, FREQ_START);
-  delay(200);
-  noTone(ACOUSTIC_OUT);
-  delay(100);
-  for (const char *p = message; *p != '\0'; ++p) sendTonalByte((uint8_t)*p);
-  noTone(ACOUSTIC_OUT);
-}
-
-void readAndTransmitTonalOnce() {
-  const float humidity = dht.readHumidity();
-  const float temperature = dht.readTemperature();
-  if (isnan(humidity) || isnan(temperature)) {
-    Serial.println(F("ERROR: DHT22 read failed"));
-    return;
-  }
-  char temperatureText[12], humidityText[12];
-  dtostrf(temperature, 1, 1, temperatureText);
-  dtostrf(humidity, 1, 1, humidityText);
-  char payload[32];
-  snprintf(payload, sizeof(payload), "T:%s,H:%s", temperatureText, humidityText);
-  Serial.print(F("TONAL TX ONCE: "));
-  Serial.println(payload);
-  sendTonalPacket(payload);
-  Serial.println(F("Tonal transmission complete"));
-}
-
 void setup() {
   Serial.begin(9600);
   pinMode(ACOUSTIC_OUT, OUTPUT);
-  pinMode(TONAL_CALIBRATE_BUTTON, INPUT_PULLUP);
-  pinMode(TONAL_READ_BUTTON, INPUT_PULLUP);
   pinMode(MORSE_CALIBRATE_BUTTON, INPUT_PULLUP);
   pinMode(MORSE_READ_BUTTON, INPUT_PULLUP);
   dht.begin();
   noTone(ACOUSTIC_OUT);
 
-  Serial.println(F("AcousticRX dual-mode sketch ready."));
-  Serial.println(F("Tonal: D4 calibrate / D5 read once."));
-  Serial.println(F("Morse: D6 calibrate / D7 read once."));
+  Serial.println(F("AcousticRX Morse transmitter ready."));
+  Serial.println(F("D6 = Morse CALIBRATE; D7 = Morse READ ONCE."));
+  Serial.println(F("No transmission occurs until a button is pressed."));
 }
 
 void loop() {
-  // Existing Tonal controls and behavior are retained unchanged.
-  if (buttonPressed(TONAL_CALIBRATE_BUTTON)) {
-    Serial.println(F("TONAL CALIBRATION: 3 kHz reference tone"));
-    tone(ACOUSTIC_OUT, 3000);
-    delay(700);
-    noTone(ACOUSTIC_OUT);
-    Serial.println(F("Tonal calibration complete"));
-  }
-
-  if (buttonPressed(TONAL_READ_BUTTON)) {
-    readAndTransmitTonalOnce();
-  }
-
   if (buttonPressed(MORSE_CALIBRATE_BUTTON)) emitMorseCalibration();
   if (buttonPressed(MORSE_READ_BUTTON)) readAndTransmitMorseOnce();
 }
