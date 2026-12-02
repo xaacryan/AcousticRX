@@ -76,7 +76,7 @@ class MainActivity : Activity() {
   backButton=Button(this).apply{text="‹";textSize=28f;setTextColor(Color.WHITE);background=round(bg);visibility=View.GONE;setOnClickListener{showPage(Page.HOME)}}
   bar.addView(backButton,LinearLayout.LayoutParams(dp(40),dp(46)))
   bar.addView(TextView(this).apply{text="AcousticRX";textSize=22f;setTextColor(Color.WHITE);typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(52),1f))
-  modeSwitch=Switch(this).apply{text="Morse / Tonal";isChecked=mode==Mode.MORSE;setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(listening)stopListening();mode=if(checked)Mode.MORSE else Mode.TONAL;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}}
+  modeSwitch=Switch(this).apply{textOn="MORSE";textOff="TONAL";showText=true;isChecked=mode==Mode.MORSE;setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(listening)stopListening();mode=if(checked)Mode.MORSE else Mode.TONAL;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}}
   bar.addView(modeSwitch,LinearLayout.LayoutParams(-2,dp(48)))
   bar.addView(Button(this).apply{text="⋮";textSize=24f;setTextColor(Color.WHITE);background=round(panel);setOnClickListener{showMenu(this)}},LinearLayout.LayoutParams(dp(48),dp(46)))
   root.addView(bar)
@@ -95,7 +95,7 @@ class MainActivity : Activity() {
    "Morse Receiver"->{if(listening)stopListening();mode=Mode.MORSE;modeSwitch.isChecked=true;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}
    "Live Feed"->showPage(Page.LIVE);"Logs"->showPage(Page.LOGS);"Settings"->showPage(Page.SETTINGS);"Calibration"->showPage(Page.CALIBRATION)
    "Arduino Sketches"->showPage(Page.SKETCHES);"Wiring Diagram & Instructions"->showPage(Page.WIRING)
-   "Diagnostics"->showPage(Page.DIAGNOSTICS);else->showPage(Page.HOME)};true};m.show()
+   "Diagnostics"->showPage(Page.DIAGNOSTICS);"Continuous Reading (coming later)"->showPage(Page.CONTINUOUS);else->showPage(Page.HOME)};true};m.show()
  }
  private fun showPage(p:Page){
   page=p;content.removeAllViews();if(::backButton.isInitialized)backButton.visibility=if(p==Page.HOME)View.GONE else View.VISIBLE
