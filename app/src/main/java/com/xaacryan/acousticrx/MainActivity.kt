@@ -67,7 +67,7 @@ class MainActivity : Activity() {
   mode=if(p.getString("receiver_mode","MORSE")=="TONAL")Mode.TONAL else Mode.MORSE
   morseCalibratedRms=p.getInt("morse_calibrated_rms",0)
   calibratedRms=p.getInt("calibrated_buzzer_rms_3k",0); calibratedStrength=p.getFloat("calibrated_strength_3k",0f).toDouble()
-  buildShell(); showPage(Page.HOME); setStatus(if(calibratedRms>0)"Ready. Calibration saved." else "Ready. Calibration not completed.")
+  buildShell(); showPage(Page.HOME); setStatus(if(mode==Mode.MORSE){if(morseCalibratedRms>0)"Morse calibration saved." else "Morse calibration not completed."}else{if(calibratedRms>0)"Tonal calibration saved." else "Tonal calibration not completed."})
  }
  private fun buildShell(){
   root=LinearLayout(this).apply{orientation=1;setBackgroundColor(bg)}
@@ -215,7 +215,7 @@ class MainActivity : Activity() {
       val timeMs=(seen-windowSize/2)*1000.0/sampleRate
       val event=morseDecoder.accept(timeMs,r.level,morseCalibratedRms)
       if(frames%4==0){val d=morseDecoder.diagnostic(r.level,morseCalibratedRms);handler.post{signal="Envelope RMS "+r.level;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\\n"+signal;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
-      if(event!=null)handler.post{packet=event.raw;temperature=String.format(Locale.US,"%.1f",event.temperature?:0.0);humidity=String.format(Locale.US,"%.1f",event.humidity?:0.0);setStatus(if(event.crcValid)"Morse packet decoded; CRC valid." else "Morse packet CRC failed.");appendLog("Morse packet: "+event.raw+"; CRC="+event.crcValid);if(page==Page.LIVE)showPage(Page.LIVE)}
+      if(event!=null)handler.post{packet=event.raw;if(event.crcValid&&event.temperature!=null&&event.humidity!=null){temperature=String.format(Locale.US,"%.1f",event.temperature);humidity=String.format(Locale.US,"%.1f",event.humidity);setStatus("Morse packet decoded; CRC valid.")}else{setStatus("Morse packet rejected: CRC or payload invalid.")};appendLog("Morse packet: "+event.raw+"; CRC="+event.crcValid);if(page==Page.LIVE)showPage(Page.LIVE)}
      }else{val event=decoder.accept((seen-windowSize/2)*1000.0/sampleRate,r.tone,r.level)
       if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 2 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
        handler.post{signal=s;diagnostics=d;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\n"+s;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
@@ -336,7 +336,7 @@ class MainActivity : Activity() {
                         while(i<expectedBits){bytes.add(bits.substring(i,i+8).toInt(2));i+=8}
                         val length=bytes[0];val payload=bytes.subList(1,1+length).map{it.toChar()}.joinToString("")
                         val expected=bytes.last();val actual=crc8(bytes.subList(0,bytes.size-1))
-                        val match=Regex("""T:([-+]?\\d+(?:\\.\\d+)?),H:([-+]?\\d+(?:\\.\\d+)?)""").matchEntire(payload)
+                        val match=Regex("""T:([-+]?\d+(?:\.\d+)?),H:([-+]?\d+(?:\.\d+)?)""").matchEntire(payload)
                         packet=Packet(payload,match?.groupValues?.get(1)?.toDoubleOrNull(),match?.groupValues?.get(2)?.toDoubleOrNull(),expected==actual)
                         lastDiagnostic="Packet complete · "+bits.length+" bits · CRC "+if(expected==actual)"OK" else "FAIL"
                         collecting=false
@@ -349,7 +349,7 @@ class MainActivity : Activity() {
         private fun crc8(data:List<Int>):Int {var crc=0;for(value in data){crc=crc xor value;repeat(8){crc=if((crc and 0x80)!=0)((crc shl 1) xor 0x07) and 0xff else (crc shl 1) and 0xff}};return crc}
         fun diagnostic(level:Int,calibrationRms:Int):String {
             val threshold=if(calibrationRms>0)max(35,calibrationRms/4) else 90
-            return "MORSE / OOK ENVELOPE DIAGNOSTICS\nInput RMS: $level\nCalibrated RMS: $calibrationRms\nEnvelope threshold: $threshold\nSignal: "+if(toneOn)"ON" else "OFF" +"\nDecoder: "+if(collecting)"RECEIVING" else "WAITING FOR START" +"\nPulse width: "+String.format(Locale.US,"%.1f",lastPulseMs)+" ms\nAccepted bits: "+bits.length+"\nBits: "+if(bits.isEmpty())"none" else bits.toString()+"\n"+lastDiagnostic
+            return "MORSE / OOK ENVELOPE DIAGNOSTICS\nInput RMS: $level\nCalibrated RMS: $calibrationRms\nEnvelope threshold: $threshold\nSignal: "+(if(toneOn)"ON" else "OFF")+"\nDecoder: "+(if(collecting)"RECEIVING" else "WAITING FOR START")+"\nPulse width: "+String.format(Locale.US,"%.1f",lastPulseMs)+" ms\nAccepted bits: "+bits.length+"\nBits: "+(if(bits.isEmpty())"none" else bits.toString())+"\n"+lastDiagnostic
         }
     }
 
