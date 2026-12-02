@@ -105,7 +105,7 @@ class MainActivity : Activity() {
     statusText=card(status,15f,green)
     listenButton=button("LISTEN",green){calibrating=false;morseCalibrating=false;requestMic()};listenButton.isEnabled=!listening;content.addView(listenButton,params(58))
     stopButton=button("STOP LISTENING",Color.rgb(190,65,65)){stopListening()};stopButton.isEnabled=listening;content.addView(stopButton,params(58))
-    content.addView(button("⋮  MENU",panel){showMenu(menuButton)},params(50))
+    content.addView(button("⋮  MENU",panel){showMenu(content)},params(50))
     txt("Use the top toggle to switch receiver modes. The menu contains mode-specific tools.",13f,muted)}
    Page.LIVE->{txt(if(mode==Mode.MORSE)"MORSE LIVE FEED" else "TONAL LIVE FEED",12f,accent,true);txt("Current receiver activity",24f,Color.WHITE,true);card(status,14f,green)
     val row=LinearLayout(this).apply{orientation=0}
