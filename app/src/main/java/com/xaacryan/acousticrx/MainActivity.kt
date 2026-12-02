@@ -89,7 +89,7 @@ class MainActivity : Activity() {
  }
  private fun showMenu(anchor:View){
   val m=PopupMenu(this,anchor)
-  listOf("Tonal Receiver","Morse Receiver","Live Feed","Logs","Settings","Calibration","Arduino Sketches","Wiring Diagram & Instructions","Diagnostics").forEach{m.menu.add(it)}
+  listOf("Tonal Receiver","Morse Receiver","Live Feed","Logs","Settings","Calibration","Arduino Sketches","Wiring Diagram & Instructions","Diagnostics","Continuous Reading (coming later)").forEach{m.menu.add(it)}
   m.setOnMenuItemClickListener{when(it.title.toString()){
    "Tonal Receiver"->{if(listening)stopListening();mode=Mode.TONAL;modeSwitch.isChecked=false;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}
    "Morse Receiver"->{if(listening)stopListening();mode=Mode.MORSE;modeSwitch.isChecked=true;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putString("receiver_mode",mode.name).apply();showPage(Page.HOME)}
@@ -160,7 +160,7 @@ class MainActivity : Activity() {
  private fun round(c:Int)=GradientDrawable().apply{setColor(c);cornerRadius=dp(13).toFloat()}
  private fun params(h:Int=-1)=LinearLayout.LayoutParams(-1,if(h<0)-2 else dp(h)).apply{bottomMargin=dp(9)}
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
- private fun morseCalibrationSummary()=if(morseCalibratedRms>0)"Saved Morse envelope RMS: $morseCalibratedRms\\nThreshold: "+max(35,morseCalibratedRms/4)else"No Morse calibration saved."
+ private fun morseCalibrationSummary()=if(morseCalibratedRms>0)"Saved Morse envelope RMS: $morseCalibratedRms\nThreshold: "+max(35,morseCalibratedRms/4)else"No Morse calibration saved."
  private fun calibrationSummary()=if(calibratedRms>0)"Saved reference RMS: "+calibratedRms+"\n3 kHz strength: "+String.format(Locale.US,"%.3f",calibratedStrength)else"No calibration saved."
  private fun calibrationLiveSummary(rms:Int,strength:Double,hits:Int):String {
   val saved=if(calibratedRms>0)"Previous saved calibration: RMS $calibratedRms · strength "+String.format(Locale.US,"%.3f",calibratedStrength)+"\n" else ""
@@ -199,8 +199,8 @@ class MainActivity : Activity() {
     if(seen>=windowSize&&seen%hopSize==0L){val samples=ShortArray(windowSize);for(j in 0 until windowSize)samples[j]=ring[(pos+j)%windowSize];val r=classify(samples)
      if(morseCalibrating){
       if(r.level>=12&&r.strength2k>=0.16){hits++;sum+=r.level}
-      if(frames%4==0){val live="MORSE MICROPHONE LIVE\\nInput RMS: "+r.level+"\\nValid envelope windows: $hits / 12\\n"+if(hits>0)"Carrier detected…" else "Waiting for Morse calibration pulse…";handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=live}}
-      if(hits>=12){val measured=(sum/hits).toInt();morseCalibratedRms=measured;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("morse_calibrated_rms",measured).apply();morseCalibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text="MORSE CALIBRATION SAVED\\n"+morseCalibrationSummary();setStatus("Morse calibration saved. RMS: "+measured);appendLog("Morse envelope calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
+      if(frames%4==0){val live="MORSE MICROPHONE LIVE\nInput RMS: "+r.level+"\nValid envelope windows: $hits / 12\n"+if(hits>0)"Carrier detected…" else "Waiting for Morse calibration pulse…";handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text=live}}
+      if(hits>=12){val measured=(sum/hits).toInt();morseCalibratedRms=measured;getSharedPreferences("acousticrx",MODE_PRIVATE).edit().putInt("morse_calibrated_rms",measured).apply();morseCalibrating=false;listening=false;handler.post{if(page==Page.CALIBRATION&&::calibrationText.isInitialized)calibrationText.text="MORSE CALIBRATION SAVED\n"+morseCalibrationSummary();setStatus("Morse calibration saved. RMS: "+measured);appendLog("Morse envelope calibration saved; RMS="+measured);try{audio.stop()}catch(_:Exception){}};break}
      }else if(calibrating){
       val validTone=r.tone==Tone.START&&r.strength3k>=0.16&&r.level>=12
       if(validTone){hits++;sum+=r.level;strengthSum+=r.strength3k}
@@ -214,7 +214,7 @@ class MainActivity : Activity() {
      }else if(mode==Mode.MORSE){
       val timeMs=(seen-windowSize/2)*1000.0/sampleRate
       val event=morseDecoder.accept(timeMs,r.level,morseCalibratedRms)
-      if(frames%4==0){val d=morseDecoder.diagnostic(r.level,morseCalibratedRms);handler.post{signal="Envelope RMS "+r.level;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\\n"+signal;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
+      if(frames%4==0){val d=morseDecoder.diagnostic(r.level,morseCalibratedRms);handler.post{signal="Envelope RMS "+r.level;if(page==Page.LIVE&&::signalText.isInitialized)signalText.text="SIGNAL\n"+signal;if(page==Page.DIAGNOSTICS&&::diagnosticsText.isInitialized)diagnosticsText.text=d}}
       if(event!=null)handler.post{packet=event.raw;if(event.crcValid&&event.temperature!=null&&event.humidity!=null){temperature=String.format(Locale.US,"%.1f",event.temperature);humidity=String.format(Locale.US,"%.1f",event.humidity);setStatus("Morse packet decoded; CRC valid.")}else{setStatus("Morse packet rejected: CRC or payload invalid.")};appendLog("Morse packet: "+event.raw+"; CRC="+event.crcValid);if(page==Page.LIVE)showPage(Page.LIVE)}
      }else{val event=decoder.accept((seen-windowSize/2)*1000.0/sampleRate,r.tone,r.level)
       if(frames%4==0){val d=decoder.diagnosticSnapshot(r);val s="Input RMS "+r.level+" · "+r.tone.label+" · 2 kHz strength "+String.format(Locale.US,"%.2f",r.strength2k)
