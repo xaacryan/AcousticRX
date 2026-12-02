@@ -134,7 +134,7 @@ void sendTonalPacket(const char *message) {
   delay(200);
   noTone(ACOUSTIC_OUT);
   delay(100);
-  for (const char *p = message; *p != '\\0'; ++p) sendTonalByte((uint8_t)*p);
+  for (const char *p = message; *p != '\0'; ++p) sendTonalByte((uint8_t)*p);
   noTone(ACOUSTIC_OUT);
 }
 
